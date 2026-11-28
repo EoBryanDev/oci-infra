@@ -22,6 +22,8 @@ data:
     CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
     FRIENDLY = {"palpitai-web": "palpitai", "portfolio-web": "portfolio"}
+    # Unidades cruas da Usage API -> texto curto (a mensagem e lida no celular).
+    UNIT_FRIENDLY = {"milhoes de datapoints": "mi datapoints", "GB Months": "GB-mes"}
 
 
     def short(svc):
@@ -60,10 +62,17 @@ data:
 
 
     def free_tier_lines():
-        """Secao Always Free, no formato Recurso (consumido/franquia unidade).
+        """Secao Always Free: estado completo do plano (utilizado + projetado).
 
         Le as metricas do exporter (k8s/apps/infra/observability/free-tier/).
         Sem exporter publicado ainda, a secao e omitida em vez de sair vazia.
+
+        Mostra TODOS os recursos, sem truncar, com duas visoes por recurso:
+          - usado: consumo acumulado ate agora (sobe linearmente no mes)
+          - proj: extrapolacao linear para o fim do mes
+        A flag e baseada na PROJECAO (risco de overage), nao no acumulado:
+        estar em 91% no dia 28 e esperado para quem usa a franquia cheia; o
+        que exige acao e a projecao passar de 100%.
         """
         used = q("oci_free_tier_used")
         if not used:
@@ -72,6 +81,10 @@ data:
             r["metric"]["resource"]: float(r["value"][1])
             for r in q("oci_free_tier_limit")
         }
+        projected = {
+            r["metric"]["resource"]: float(r["value"][1])
+            for r in q("oci_free_tier_projected_month_end")
+        }
         cost = scalar("oci_free_tier_total_cost_brl")
         rows = [
             (
@@ -79,24 +92,53 @@ data:
                 float(r["value"][1]),
                 limits.get(r["metric"]["resource"]),
                 r["metric"].get("unit", ""),
+                projected.get(r["metric"]["resource"]),
             )
             for r in used
         ]
-        # Ordena por risco (maior % da franquia primeiro); quem nao tem franquia
-        # mapeada vai para o fim, mas continua visivel para nao esconder gasto.
-        rows.sort(key=lambda row: -(row[1] / row[2]) if row[2] else 0)
 
-        lines = ["", "*Always Free (OCI) - consumo do mes*"]
-        for sku, u, lim, unit in rows[:6]:
+        def risk(row):
+            u, lim, proj = row[1], row[2], row[4]
+            if lim and proj is not None:
+                return proj / lim
             if lim:
-                pct = 100 * u / lim
-                flag = " \U0001F6A8" if pct >= 100 else (" \u26A0\uFE0F" if pct >= 80 else "")
-                lines.append(f"- {sku} ({fmt_br(u)}/{fmt_br(lim)} {unit}) {pct:.0f}%{flag}")
-            else:
+                return u / lim
+            return 0.0
+
+        # Maior risco de overage primeiro; sem franquia mapeada vai para o fim,
+        # mas continua visivel para nao esconder gasto.
+        rows.sort(key=lambda row: -risk(row))
+
+        elapsed = scalar("oci_free_tier_window_elapsed_seconds")
+        total = scalar("oci_free_tier_window_total_seconds")
+        pct_month = 100 * elapsed / total if total else 0.0
+
+        lines = [
+            "",
+            f"*Always Free (OCI) - uso do mes* ({pct_month:.0f}% do mes decorrido)",
+        ]
+        for sku, u, lim, unit, proj in rows:
+            unit = UNIT_FRIENDLY.get(unit, unit)
+            if not lim:
                 lines.append(f"- {sku}: {fmt_br(u)} {unit} (sem franquia mapeada)")
-        if len(rows) > 6:
-            lines.append(f"- (+{len(rows) - 6} recursos, ver painel Always Free)")
-        lines.append(f"Custo acumulado no mes: R$ {cost:.2f}")
+                continue
+            pct_used = f"{100 * u / lim:.1f}".replace(".", ",")
+            if proj is None:
+                lines.append(f"- {sku} ({fmt_br(u)}/{fmt_br(lim)} {unit}) {pct_used}% usado")
+                continue
+            pct_proj = f"{100 * proj / lim:.1f}".replace(".", ",")
+            ratio = proj / lim
+            if ratio >= 1:
+                flag = " \U0001F6A8"  # projecao estoura a franquia
+            elif ratio >= 0.9:
+                flag = " \u26A0\uFE0F"  # no limite, mas dentro do plano
+            else:
+                flag = ""
+            lines.append(
+                f"- {sku} ({fmt_br(u)}/{fmt_br(lim)} {unit}) "
+                f"{pct_used}% usado \u2192 {pct_proj}% proj{flag}"
+            )
+        lines.append(f"Custo acumulado no mes: R$ {fmt_br(cost)}")
         return lines
 
 
