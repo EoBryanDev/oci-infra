@@ -50,3 +50,14 @@ variable "pg_backup_bucket" {
   default     = "pg-backups"
   description = "Bucket Object Storage dos backups do Postgres (free 20GB)"
 }
+
+variable "region" {
+  type        = string
+  description = "Regiao OCI (ex.: us-phoenix-1); usada na URL publica e no subject objectstorage-<regiao> da policy"
+}
+
+variable "public_assets_bucket" {
+  type        = string
+  default     = "eobryandev"
+  description = "Bucket publico de assets dos projetos pessoais (um prefixo por projeto)"
+}

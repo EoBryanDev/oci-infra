@@ -13,6 +13,7 @@ module "oci" {
   instance_shape      = var.instance_shape
   ocpus_per_node      = var.ocpus_per_node
   memory_per_node     = var.memory_per_node
+  region              = var.region
 }
 
 module "cloudflare" {

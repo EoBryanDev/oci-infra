@@ -64,3 +64,8 @@ output "ocir_repositories" {
   description = "Repositorios OCIR (display_name => OCID)"
   value       = { for k, r in oci_artifacts_container_repository.portfolio : k => r.id }
 }
+
+output "public_assets_base_url" {
+  description = "URL base publica do bucket de assets (cada projeto acrescenta o seu prefixo)"
+  value       = "https://objectstorage.${var.region}.oraclecloud.com/n/${data.oci_objectstorage_namespace.this.namespace}/b/${oci_objectstorage_bucket.public_assets.name}/o/"
+}
