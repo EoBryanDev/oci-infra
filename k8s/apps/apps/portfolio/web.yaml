@@ -31,6 +31,8 @@ spec:
         app: portfolio-web
     spec:
       serviceAccountName: portfolio-web
+      imagePullSecrets:
+        - name: ocir-pull
       automountServiceAccountToken: false
       terminationGracePeriodSeconds: 30
       securityContext:
