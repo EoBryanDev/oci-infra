@@ -1,10 +1,10 @@
 # SR-NET-1 (EOB-228): so o pod `app: portfolio-web` fala com a API; a API so sai para DNS, pg-main e OTel.
 # Os seletores abaixo pegam APENAS `app: portfolio-api`: palpitai e portfolio-web nao sao afetados.
-# Sondas do kubelet (startup/liveness/readiness, TCP 3001): INCERTEZA. K3s embute o controller de
-# NetworkPolicy (kube-router), que em geral aceita trafego do proprio no para pods locais, mas isso NAO
-# foi verificado com enforcement real. Se as sondas falharem apos a ativacao, habilitar a regra comentada
-# em `allow-ingress` (ipBlock da subnet dos nos, terraform/modules/oci/network.tf: 10.0.0.0/24; nos
-# 10.0.0.5 e 10.0.0.123) e registrar no PR; ou reverter o PR de ativacao.
+# Sondas do kubelet (startup/liveness/readiness, TCP 3001): a regra ipBlock em `allow-ingress` libera
+# apenas os dois nos (/32, nao a /24; terraform/modules/oci/network.tf, nos k3s-master 10.0.0.5 e
+# k3s-worker 10.0.0.123, confirmados por `kubectl get nodes -o wide`). NAO verificado com enforcement real:
+# com flannel o kubelet pode sondar a partir do IP do bridge cni0 (10.42.x.1) e nao do IP do no; se as sondas
+# falharem apos a ativacao, reverter o PR e investigar (ver PR).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -41,13 +41,15 @@ spec:
       ports:
         - protocol: TCP
           port: 3001
-    # Fallback das sondas do kubelet (so se falharem; ver cabecalho). Nao adivinhar CIDR: vem do network.tf.
-    # - from:
-    #     - ipBlock:
-    #         cidr: 10.0.0.0/24
-    #   ports:
-    #     - protocol: TCP
-    #       port: 3001
+    # Sondas do kubelet: somente os IPs dos dois nos (/32), porta 3001 (ver cabecalho).
+    - from:
+        - ipBlock:
+            cidr: 10.0.0.5/32
+        - ipBlock:
+            cidr: 10.0.0.123/32
+      ports:
+        - protocol: TCP
+          port: 3001
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
