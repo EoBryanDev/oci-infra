@@ -72,3 +72,8 @@ resource "local_file" "ansible_inventory" {
 
   filename = "${path.module}/../ansible/inventory/hosts.ini"
 }
+
+output "public_assets_base_url" {
+  description = "URL base publica do bucket de assets (acrescente o prefixo do projeto)"
+  value       = module.oci.public_assets_base_url
+}
