@@ -54,3 +54,13 @@ output "github_secret_S3_SECRET_KEY" {
   value       = oci_identity_customer_secret_key.backup_svc.key
   sensitive   = true
 }
+
+output "ocir_namespace" {
+  description = "Namespace do tenancy (OCIR_NAMESPACE; nao e segredo)"
+  value       = data.oci_objectstorage_namespace.this.namespace
+}
+
+output "ocir_repositories" {
+  description = "Repositorios OCIR (display_name => OCID)"
+  value       = { for k, r in oci_artifacts_container_repository.portfolio : k => r.id }
+}
