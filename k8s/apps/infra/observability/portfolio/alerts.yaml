@@ -32,3 +32,19 @@ spec:
               {{ $labels.pod }} ({{ $labels.container }}) reiniciou
               {{ printf "%.0f" $value }}x em 15 min.
             runbook_url: https://github.com/EoBryanDev/oci-infra/blob/main/docs/runbooks/portfolio-pod-restarts.md
+        - alert: PortfolioMigratorFailed
+          # Job com falha OU ativo ha 10 min (travado). Uma unica expressao com `or`: sobrevive a recriacao do
+          # Job (Force/Replace), que zera as series por job_name por instantes; `for` evita falso positivo
+          # durante a execucao normal (segundos). Metricas confirmadas no Prometheus do stack (kube-state-metrics).
+          expr: >-
+            kube_job_status_failed{namespace="apps", job_name=~"portfolio-api-migrate.*"} > 0
+            or
+            kube_job_status_active{namespace="apps", job_name=~"portfolio-api-migrate.*"} > 0
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: >-
+              Job {{ $labels.job_name }} falhou ou esta travado ha mais de 10 min; o sync do root-app
+              (waves >= 0) fica bloqueado.
+            runbook_url: https://github.com/EoBryanDev/oci-infra/blob/main/docs/runbooks/portfolio-migrator-failed.md
