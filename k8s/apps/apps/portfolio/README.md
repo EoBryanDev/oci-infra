@@ -3,7 +3,7 @@
 Deploy GitOps do portfólio (`portfolio-eobryandev-2.0`).
 
 - **URL**: https://eobryandev.synit.top (DNS via TF `cloudflare_record.eobryandev`)
-- **Imagem**: `ghcr.io/eobryandev/portfolio-web@sha256:<digest>`, somente por digest (nunca `:latest`/`newTag`). O pipeline `web-deploy.yml` (repo da app) faz o bump do `digest` em `kustomization.yaml` (`images[]`) via `kustomize edit set image`.
+- **Imagem**: `phx.ocir.io/axidysriu3ae/portfolio-web@sha256:<digest>`, somente por digest (nunca `:latest`/`newTag`). O pipeline `web-deploy.yml` (repo da app) faz o bump do `digest` em `kustomization.yaml` (`images[]`) via `kustomize edit set image`.
 - **App atual**: Next.js (monorepo `apps/web`), sem Secret de app, sem migrate. A API (`portfolio-api`) ainda nao existe.
 
 ## Arquivos

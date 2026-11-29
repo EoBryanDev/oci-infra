@@ -44,7 +44,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: web
-          image: ghcr.io/eobryandev/portfolio-web
+          image: phx.ocir.io/axidysriu3ae/portfolio-web
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
