@@ -1,9 +1,5 @@
-# portfolio-api (EOB-228, ADR 0004/0014). ESTE DIRETORIO AINDA NAO ESTA em k8s/apps/kustomization.yaml (de proposito):
-# o digest so existe depois do primeiro push de imagem. Ordem:
-#   1. merge deste PR (o api-deploy.yml exige que este arquivo e a entrada images[] existam);
-#   2. primeiro push em main do app -> api-deploy.yml faz `kustomize edit set image ...@sha256:<digest>`;
-#   3. PR pequeno adiciona `apps/portfolio-api` em k8s/apps/kustomization.yaml (root-app passa a renderizar).
-# Ate o passo 2 a entrada abaixo nao tem digest: NUNCA ligar o diretorio ao root-app antes disso.
+# portfolio-api (EOB-228, ADR 0004/0014). Ligado ao root-app em k8s/apps/kustomization.yaml (EOB-228 ativacao).
+# O digest em images[] e escrito pelo api-deploy.yml (`kustomize edit set image ...@sha256:<digest>`) a cada push em main do app.
 # Imagem so por digest; nunca newTag/:latest. optional/ nao e referenciado (ver optional/README).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
