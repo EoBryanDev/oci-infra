@@ -1,0 +1,100 @@
+# SR-NET-1 (EOB-228): so o pod `app: portfolio-web` fala com a API; a API so sai para DNS, pg-main e OTel.
+# Os seletores abaixo pegam APENAS `app: portfolio-api`: palpitai e portfolio-web nao sao afetados.
+# Sondas do kubelet (startup/liveness/readiness, TCP 3001): INCERTEZA. K3s embute o controller de
+# NetworkPolicy (kube-router), que em geral aceita trafego do proprio no para pods locais, mas isso NAO
+# foi verificado com enforcement real. Se as sondas falharem apos a ativacao, habilitar a regra comentada
+# em `allow-ingress` (ipBlock da subnet dos nos, terraform/modules/oci/network.tf: 10.0.0.0/24; nos
+# 10.0.0.5 e 10.0.0.123) e registrar no PR; ou reverter o PR de ativacao.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: portfolio-api-default-deny
+  namespace: apps
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchLabels:
+      app: portfolio-api
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: portfolio-api-allow-ingress
+  namespace: apps
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchLabels:
+      app: portfolio-api
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: portfolio-web
+      ports:
+        - protocol: TCP
+          port: 3001
+    # Fallback das sondas do kubelet (so se falharem; ver cabecalho). Nao adivinhar CIDR: vem do network.tf.
+    # - from:
+    #     - ipBlock:
+    #         cidr: 10.0.0.0/24
+    #   ports:
+    #     - protocol: TCP
+    #       port: 3001
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: portfolio-api-allow-egress
+  namespace: apps
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchLabels:
+      app: portfolio-api
+  policyTypes:
+    - Egress
+  egress:
+    # DNS (CoreDNS no kube-system, label k8s-app=kube-dns)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # pg-main (CNPG, ns databases): pre-aberto para EOB-221, sem DATABASE_URL ainda
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: databases
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: pg-main
+      ports:
+        - protocol: TCP
+          port: 5432
+    # OTel collector (ns monitoring) OTLP gRPC
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - protocol: TCP
+          port: 4317

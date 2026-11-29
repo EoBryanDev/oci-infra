@@ -1,0 +1,80 @@
+# NAO referenciado por nenhum kustomization (de proposito). SR-NET-3 (web) e SR-NET-2 (migrator).
+# Aplicar o do web pode derrubar o site vivo (origem do trafego do Traefik, egress externo do Next, sondas)
+# e nao foi verificado: so ligar em PR proprio, com SR-NET-4 e fallback de revert. O do migrator pode
+# entrar com o Job (EOB-265). Seletores `app: portfolio-web` / `app: portfolio-api-migrator`.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: portfolio-web-restrict
+  namespace: apps
+spec:
+  podSelector:
+    matchLabels:
+      app: portfolio-web
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Traefik (kube-system): origem real e hostNetwork/svclb NAO verificados
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: TCP
+          port: 3000
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - podSelector:
+            matchLabels:
+              app: portfolio-api
+      ports:
+        - {protocol: TCP, port: 3001}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - {protocol: TCP, port: 4317}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: portfolio-api-migrator
+  namespace: apps
+spec:
+  podSelector:
+    matchLabels:
+      app: portfolio-api-migrator
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: databases
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: pg-main
+      ports:
+        - {protocol: TCP, port: 5432}
