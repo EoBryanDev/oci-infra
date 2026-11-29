@@ -1,0 +1,11 @@
+# Limite de requisicoes simultaneas no web (NFR-C8 / ameaca de DoS).
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: portfolio-inflight
+  namespace: apps
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  inFlightReq:
+    amount: 50
