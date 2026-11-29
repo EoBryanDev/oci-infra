@@ -1,0 +1,73 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: provision-portfolio-ro
+  namespace: databases
+  annotations:
+    # Role somente-leitura do runtime do portfólio (SR-DB-1/3, EOB-206).
+    # Wave 3 (não 2): o ALTER ROLE ... IN DATABASE precisa que o banco
+    # "eobryandev-portifolio" já exista, e quem o cria é provision-portfolio
+    # (wave 2). Job completo não re-executa no sync; nome novo porque o
+    # template do provision-portfolio é imutável.
+    # PRÉ-REQUISITO (owner, ANTES do merge): Secret portfolio-db-ro no ns
+    # databases (passo O1 do design D-221-2). Sem ele o pod fica em
+    # CreateContainerConfigError e o sync não avança.
+    # Grants de objetos (USAGE/SELECT/default privileges) e os REVOKE FROM
+    # PUBLIC (SR-DB-4) são da migration 0001; este Job NÃO concede escrita.
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: provision
+          image: docker.io/library/postgres:17
+          env:
+            - name: PGHOST
+              value: pg-main-rw
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: pg-main-app
+                  key: username
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: pg-main-app
+                  key: password
+            # Senha do role ro: só via env; o psql a lê com \getenv e a usa
+            # como variável (:'pw'), nunca na linha de comando.
+            - name: RO_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: portfolio-db-ro
+                  key: password
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              [ -n "${RO_PASSWORD:-}" ] || { echo "RO_PASSWORD vazio" >&2; exit 1; }
+              # \getenv (psql >= 15) + :'pw' (literal escapado pelo psql).
+              # $do$ porque o K8s colapsa $$ em command/args. A interpolação
+              # de variável não ocorre dentro de DO, por isso a senha vai em
+              # ALTER ROLE fora do bloco.
+              psql -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+              \getenv pw RO_PASSWORD
+              DO $do$
+              BEGIN
+                IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'eobryandev_portifolio_ro') THEN
+                  CREATE ROLE eobryandev_portifolio_ro LOGIN NOSUPERUSER NOCREATEDB
+                    NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT CONNECTION LIMIT 10;
+                END IF;
+              END
+              $do$;
+              ALTER ROLE eobryandev_portifolio_ro NOINHERIT CONNECTION LIMIT 10 PASSWORD :'pw';
+              GRANT CONNECT ON DATABASE "eobryandev-portifolio" TO eobryandev_portifolio_ro;
+              ALTER ROLE eobryandev_portifolio_ro IN DATABASE "eobryandev-portifolio" SET default_transaction_read_only = on;
+              ALTER ROLE eobryandev_portifolio_ro IN DATABASE "eobryandev-portifolio" SET statement_timeout = '5s';
+              ALTER ROLE eobryandev_portifolio_ro IN DATABASE "eobryandev-portifolio" SET idle_in_transaction_session_timeout = '10s';
+              ALTER ROLE eobryandev_portifolio_ro IN DATABASE "eobryandev-portifolio" SET lock_timeout = '2s';
+              SQL
+              echo "provision portfolio-ro OK"
+  backoffLimit: 3
