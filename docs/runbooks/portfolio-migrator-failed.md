@@ -1,9 +1,9 @@
 # PortfolioMigratorFailed
 
-Alerta: o Job `portfolio-api-migrate` (ns `apps`) falhou ou esta ativo ha mais de 10 min.
+Alertas `PortfolioMigratorFailed` (Job falhou, sem tentativa concluida) e `PortfolioMigratorStuck` (Job ativo ha mais de 10 min) para o Job `portfolio-api-migrate` (ns `apps`).
 
 ## Por que o sync fica bloqueado
-O Job esta no sync-wave `-1`; o Deployment da API e todo recurso de wave `>= 0` do `root-app` (palpitai, Jobs de provision, infra) so aplicam depois que o Job concluir. Job `Failed` = Argo `Degraded` = o sync para ali. Efeito colateral aceito (D-221-1): os pods antigos da API continuam servindo (`maxUnavailable: 0`), mas nada novo e aplicado ate resolver.
+O Job esta no sync-wave `3` (pg-main e wave 1, Jobs provision wave 2, Applications de infra sem anotacao = wave 0); o Deployment da API esta no wave `4`. Job `Failed` = Argo `Degraded` = o sync do `root-app` para antes de aplicar recursos de wave `>= 4`. Os Applications de wave 0/1 e os provision (wave 2) ja foram aplicados e nao sao afetados. Os pods antigos da API continuam servindo (`maxUnavailable: 0`).
 
 ## Diagnostico (somente leitura)
 1. `kubectl -n apps get job portfolio-api-migrate` e `kubectl -n apps describe job portfolio-api-migrate` (Events: `BackoffLimitExceeded`, `DeadlineExceeded`, ImagePullBackOff).

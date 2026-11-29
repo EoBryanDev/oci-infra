@@ -18,7 +18,8 @@ metadata:
   name: portfolio-api
   namespace: apps
   annotations:
-    argocd.argoproj.io/sync-wave: "0"
+    # Wave 4: depois do Job portfolio-api-migrate (wave 3, migrator.yaml).
+    argocd.argoproj.io/sync-wave: "4"
 spec:
   replicas: 1
   strategy:
@@ -75,9 +76,11 @@ spec:
               value: deployment.environment=production
           # DATABASE_URL (RO) do Secret `portfolio-api` (nao-opcional: sem o Secret o pod novo falha com
           # CreateContainerConfigError e o rollout para, os pods antigos seguem servindo).
-          envFrom:
-            - secretRef:
-                name: portfolio-api
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: portfolio-api
+                  key: DATABASE_URL
           resources:
             # NFR-C8: +50m CPU / +128Mi de request no no (design.md, EOB-214)
             requests:

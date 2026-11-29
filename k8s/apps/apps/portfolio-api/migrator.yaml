@@ -1,7 +1,9 @@
 # portfolio-api-migrate (EOB-227, D-221-1/2/3, SR-GO-2, SR-NET-2). Roda migracoes Kysely + seed (SEED_PROFILE=production)
 # com a MESMA imagem da API: o `image:` abaixo e' o MESMO placeholder do api.yaml, reescrito pelo images[] do
 # kustomization.yaml (bump do api-deploy.yml), entao o Job sempre roda o digest que esta sendo implantado.
-# Wave -1 (SA e NetworkPolicy em -2); o Deployment da API fica no wave 0 e so aplica se o Job concluir.
+# Waves: pg-main e' wave 1 e os Jobs provision* wave 2 (cluster-app.yaml, provision-*.yaml); SA e NetworkPolicy em 2,
+# Job em 3 (roda depois do pg-main existir, evita deadlock no bootstrap), Deployment da API em 4 (so aplica se o Job concluir).
+# Os Applications de infra sem anotacao (wave 0) nao sao bloqueados por um Job falho (verificado no cluster).
 # Force+Replace: spec.template de Job e' imutavel e o digest muda a cada bump; o Argo apaga e recria o Job.
 # Seguro re-executar (seed idempotente, advisory lock, lock de migracao do Kysely).
 # SEM ttlSecondsAfterFinished (o self-heal recriaria o Job apagado e o estado "failed" sumiria).
@@ -12,7 +14,7 @@ metadata:
   name: portfolio-api-migrate
   namespace: apps
   annotations:
-    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-wave: "2"
 automountServiceAccountToken: false
 imagePullSecrets:
   - name: ocir-pull
@@ -23,7 +25,7 @@ metadata:
   name: portfolio-api-migrate
   namespace: apps
   annotations:
-    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-wave: "2"
 spec:
   podSelector:
     matchLabels:
@@ -73,7 +75,7 @@ metadata:
   name: portfolio-api-migrate
   namespace: apps
   annotations:
-    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/sync-wave: "3"
     argocd.argoproj.io/sync-options: Force=true,Replace=true
 spec:
   # SR-GO-2: 300s corta um Job travado (migracao + seed pequenos, NFR: segundos); 2 retries
