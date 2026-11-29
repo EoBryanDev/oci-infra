@@ -1,0 +1,34 @@
+# Alertas do portfolio (EOB-321, NFR secao 5 do repo do app).
+#
+# Implementado hoje: PortfolioPodRestarts (kube-state-metrics, ja rodando no stack).
+#
+# NAO implementado, de proposito: PortfolioApiProbed (SR-OBS-2, "qualquer 405 na API em 10 min").
+# Nao existe sinal consultavel no Prometheus para isso: apps/api exporta so traces/logs OTLP
+# (access log JSON com `status`), nao ha metrica de requisicao por status; a API nao passa pelo
+# Traefik (so o web a chama, dentro do cluster); e o Loki daqui nao tem ruler habilitado.
+# Inventar a metrica seria alerta que nunca dispara. Follow-up: (a) metrica http_server_request
+# (OTel) no app ou spanmetrics no otel-collector, ou (b) habilitar o ruler do Loki e alertar
+# sobre `{service_name="portfolio-api"} | json | status="405"`. Ate la, o 405 so e visivel no Grafana/Loki.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: portfolio
+  namespace: monitoring
+  labels:
+    # Mesmo matchLabels do ruleSelector do Prometheus do stack.
+    release: kube-prometheus
+spec:
+  groups:
+    - name: portfolio
+      rules:
+        - alert: PortfolioPodRestarts
+          # > 3 reinicios em 15 min (web e api), por container.
+          expr: >-
+            increase(kube_pod_container_status_restarts_total{namespace="apps", pod=~"portfolio-(web|api)-.+"}[15m]) > 3
+          labels:
+            severity: warning
+          annotations:
+            summary: >-
+              {{ $labels.pod }} ({{ $labels.container }}) reiniciou
+              {{ printf "%.0f" $value }}x em 15 min.
+            runbook_url: https://github.com/EoBryanDev/oci-infra/blob/main/docs/runbooks/portfolio-pod-restarts.md
