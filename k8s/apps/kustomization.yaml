@@ -7,3 +7,4 @@ resources:
   - infra/postgres
   - apps/palpitai
   - apps/portfolio
+  - apps/portfolio-api
