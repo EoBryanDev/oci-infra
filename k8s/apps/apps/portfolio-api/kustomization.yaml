@@ -6,6 +6,7 @@ kind: Kustomization
 resources:
 - api.yaml
 - networkpolicy.yaml
+- migrator.yaml
 images:
 - digest: sha256:1e397090f2aeaff078580b6418dbb4d350d2c8f8729164823283ac5a55d3d6cd
   name: phx.ocir.io/axidysriu3ae/portfolio-api
