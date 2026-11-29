@@ -19,6 +19,7 @@ resources:
   # Backup/arquivagem do Postgres (métricas do plugin, via PodMonitor do app
   # postgres). Ver a nota sobre por que não se alerta pelos campos de status do
   # Cluster dentro do arquivo.
+  - portfolio/alerts.yaml
   - postgres/alerts.yaml
   - daily-report/configmap.yaml
   - daily-report/cronjob.yaml
