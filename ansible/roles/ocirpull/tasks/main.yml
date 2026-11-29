@@ -1,0 +1,40 @@
+---
+# Cria o Secret `ocir-pull` (kubernetes.io/dockerconfigjson) no namespace apps para o registry OCIR (EOB-326, ADR 0014).
+# Credencial SOMENTE LEITURA (k8s-pull-user, `read repos`); o token de push nunca entra no cluster (SR-REG-3/4).
+# Entrada: ocir_pull_username_b64 / ocir_pull_password_b64 (base64, via --extra-vars).
+# Na pipe, o workflow gera o b64 a partir dos secrets OCIR_PULL_USERNAME / OCIR_PULL_PASSWORD.
+# O JSON e' montado no master por python3 a partir de variaveis de ambiente (nada vai em argv nem em log).
+- name: Validar que as credenciais OCIR de pull foram informadas
+  ansible.builtin.fail:
+    msg: "ocir_pull_username_b64 e ocir_pull_password_b64 são obrigatórios (ver workflow ansible.yml)"
+  when: ocir_pull_username_b64 is not defined or ocir_pull_password_b64 is not defined
+        or (ocir_pull_username_b64 | length) == 0 or (ocir_pull_password_b64 | length) == 0
+
+- name: Criar Secret ocir-pull no namespace apps (idempotente)
+  ansible.builtin.shell: |
+    set -eo pipefail
+    umask 077
+    CFG=$(mktemp)
+    trap 'rm -f "$CFG"' EXIT
+    # json.dumps cuida de escapes; auth = base64(usuario:token), formato do docker config.
+    python3 - "$CFG" <<'PY'
+    import base64, json, os, sys
+    u, p, r = os.environ["OCIR_USER"], os.environ["OCIR_PASS"], os.environ["OCIR_REGISTRY"]
+    auth = base64.b64encode(f"{u}:{p}".encode()).decode()
+    with open(sys.argv[1], "w") as f:
+        json.dump({"auths": {r: {"username": u, "password": p, "auth": auth}}}, f)
+    PY
+    # O namespace apps pertence ao Argo (root-app, labels PSA): so cria se faltar, nunca re-aplica.
+    kubectl get namespace apps >/dev/null 2>&1 || kubectl create namespace apps
+    kubectl -n apps create secret generic ocir-pull \
+      --type=kubernetes.io/dockerconfigjson \
+      --from-file=.dockerconfigjson="$CFG" \
+      --dry-run=client -o yaml | kubectl apply -f -
+  args:
+    executable: /bin/bash
+  environment:
+    OCIR_USER: "{{ ocir_pull_username_b64 | b64decode }}"
+    OCIR_PASS: "{{ ocir_pull_password_b64 | b64decode }}"
+    OCIR_REGISTRY: "{{ ocir_registry | default('phx.ocir.io') }}"
+  no_log: true
+  changed_when: false
