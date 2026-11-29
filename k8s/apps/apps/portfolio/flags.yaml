@@ -1,0 +1,13 @@
+# Feature flags em runtime (ADR 0012): alternar por commit GitOps, sem rebuild.
+# 'true' = ligado; qualquer outro valor = desligado. Os dois ficam DESLIGADOS ate
+# a API existir (EOB-214/218) e o smoke de producao passar.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: portfolio-flags
+  namespace: apps
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  FEATURE_CONTENT_API: "false"
+  FEATURE_STORY_SECTION: "false"
