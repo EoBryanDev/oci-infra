@@ -1,0 +1,32 @@
+# AppProject dedicado do portfolio (SR-GO-1, ADR 0004): so o ns `apps`,
+# sem recursos cluster-scoped, so os kinds namespaced que o portfolio usa.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: portfolio
+  namespace: argocd
+spec:
+  description: portfolio-eobryandev (web, api, migrator)
+  sourceRepos:
+    - https://github.com/EoBryanDev/oci-infra.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: apps
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ""
+      kind: Service
+    - group: batch
+      kind: Job
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: ServiceAccount
+    - group: traefik.io
+      kind: IngressRoute
+    - group: traefik.io
+      kind: Middleware
