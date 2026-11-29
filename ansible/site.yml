@@ -41,6 +41,12 @@
   roles:
     - pgbackup
 
+- name: Credencial de pull do OCIR (Secret ocir-pull no namespace apps)
+  hosts: k3s_master
+  become: true
+  roles:
+    - ocirpull
+
 - name: Instalação e Configuração do ArgoCD (GitOps)
   hosts: k3s_master
   become: true
