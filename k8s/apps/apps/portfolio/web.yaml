@@ -1,3 +1,15 @@
+# portfolio-web: Deployment endurecido (SR-K8S-1/2, EOB-222), Service e IngressRoute.
+# Imagem SOMENTE por digest: o `image:` abaixo e' um placeholder sem tag que o
+# kustomization.yaml (images[] com digest, bump do web-deploy.yml) reescreve.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: portfolio-web
+  namespace: apps
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+automountServiceAccountToken: false
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -18,37 +30,99 @@ spec:
       labels:
         app: portfolio-web
     spec:
+      serviceAccountName: portfolio-web
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: web
-          image: ghcr.io/eobryandev/portfolio-web:latest
-          imagePullPolicy: Always
+          image: ghcr.io/eobryandev/portfolio-web
+          imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 3000
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          envFrom:
+            - configMapRef:
+                name: portfolio-flags
           env:
+            # API ainda nao existe (EOB-214/218): placeholders documentados no README.
+            # Com FEATURE_CONTENT_API=false nenhuma chamada a API e' feita.
+            - name: API_BASE_URL
+              value: http://portfolio-api.apps.svc.cluster.local
+            - name: API_VERSION
+              value: "1"
+            - name: API_TIMEOUT_MS
+              value: "1500"
+            - name: CONTENT_REVALIDATE_SECONDS
+              value: "300"
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://otel-collector-opentelemetry-collector.monitoring.svc.cluster.local:4317
             - name: OTEL_SERVICE_NAME
               value: portfolio-web
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: deployment.environment=production
           resources:
             requests:
               cpu: 100m
-              memory: 128Mi
+              memory: 192Mi
+              ephemeral-storage: 128Mi
             limits:
               cpu: 500m
               memory: 512Mi
+              ephemeral-storage: 512Mi
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 1
+            failureThreshold: 15
           readinessProbe:
             httpGet:
-              path: /
+              path: /readyz
               port: http
-            initialDelaySeconds: 15
-            periodSeconds: 10
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
           livenessProbe:
             httpGet:
-              path: /
+              path: /healthz
               port: http
-            initialDelaySeconds: 30
-            periodSeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 2
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: next-cache
+              mountPath: /app/apps/web/.next/cache
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: next-cache
+          emptyDir:
+            sizeLimit: 256Mi
 ---
 apiVersion: v1
 kind: Service
@@ -74,6 +148,8 @@ spec:
   routes:
     - kind: Rule
       match: Host(`eobryandev.synit.top`)
+      middlewares:
+        - name: portfolio-inflight
       services:
         - name: portfolio-web
           port: 80

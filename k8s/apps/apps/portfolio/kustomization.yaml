@@ -1,8 +1,11 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-- app.yaml
-# A pipeline da app atualiza newTag a cada push (commit chore: portfolio image <sha>).
+- web.yaml
+- flags.yaml
+- middleware.yaml
+# O pipeline web-deploy.yml (repo da app) atualiza o digest da imagem a cada push em main
+# (commit `chore: portfolio-web <sha>`, via `kustomize edit set image`). So digest; nunca newTag/:latest.
 images:
 - digest: sha256:aca938565e1fb413dea5b16a7ff7116ad1790e9bed711f6f00297b4208d2b614
   name: ghcr.io/eobryandev/portfolio-web
