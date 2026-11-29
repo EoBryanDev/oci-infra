@@ -11,6 +11,6 @@ resources:
 - api.yaml
 - networkpolicy.yaml
 images:
-- digest: sha256:f62990afda35924520e1908a61a46c7bcf352bf08aa3c22ebdf434081a951c52
+- digest: sha256:1e397090f2aeaff078580b6418dbb4d350d2c8f8729164823283ac5a55d3d6cd
   name: phx.ocir.io/axidysriu3ae/portfolio-api
   newName: phx.ocir.io/axidysriu3ae/portfolio-api
