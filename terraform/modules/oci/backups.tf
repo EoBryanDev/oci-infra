@@ -30,20 +30,13 @@ resource "oci_identity_user_group_membership" "backup_svc" {
   user_id  = oci_identity_user.backup_svc.id
 }
 
-# SEC-002 / EOB-205: escopo minimo, somente o bucket de backups.
-# Doc de policies do Object Storage: target.bucket.name vale para buckets e objects, mas NAO
-# para CreateBucket nem para operacoes multi-bucket (ListBuckets). Por isso `manage buckets`
-# foi removido: o bucket e criado pelo Terraform (pipeline), nao pelo usuario de backup.
-# - manage objects: CNPG/barman escreve, lista e apaga objetos (retencao) no bucket.
-# - read buckets: HeadBucket/GetBucket/ListMultipartUploads do bucket (sem UPDATE/DELETE/PAR).
-# Efeito colateral aceito: ListBuckets (sem bucket alvo) deixa de funcionar para este grupo.
 resource "oci_identity_policy" "backup_svc" {
   compartment_id = var.compartment_id
-  description    = "Permite ao backup gerenciar objetos somente do bucket ${var.pg_backup_bucket}"
+  description    = "Permite ao backup gerenciar buckets e objetos do compartment"
   name           = "pg-backup-svc-policy"
   statements = [
-    "Allow group ${oci_identity_group.backup_svc.name} to manage objects in tenancy where target.bucket.name='${var.pg_backup_bucket}'",
-    "Allow group ${oci_identity_group.backup_svc.name} to read buckets in tenancy where target.bucket.name='${var.pg_backup_bucket}'",
+    "Allow group ${oci_identity_group.backup_svc.name} to manage buckets in tenancy",
+    "Allow group ${oci_identity_group.backup_svc.name} to manage objects in tenancy",
   ]
 }
 
