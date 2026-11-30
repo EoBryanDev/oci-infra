@@ -7,6 +7,6 @@ resources:
 # O pipeline web-deploy.yml (repo da app) atualiza o digest da imagem a cada push em main
 # (commit `chore: portfolio-web <sha>`, via `kustomize edit set image`). So digest; nunca newTag/:latest.
 images:
-- digest: sha256:16c669efbd0bfaf74e12d45b4c01179364ae813f4e20a0a444ea1e143548945c
+- digest: sha256:10092e88c72e06ea24b70daf6654aedc173d7ddc75ecc01a1baa68691e3e418d
   name: phx.ocir.io/axidysriu3ae/portfolio-web
   newName: phx.ocir.io/axidysriu3ae/portfolio-web
