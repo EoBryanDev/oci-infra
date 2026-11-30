@@ -1,0 +1,155 @@
+# portfolio-api-migrate (EOB-227, D-221-1/2/3, SR-GO-2, SR-NET-2). Roda migracoes Kysely + seed (SEED_PROFILE=production)
+# com a MESMA imagem da API: o `image:` abaixo e' o MESMO placeholder do api.yaml, reescrito pelo images[] do
+# kustomization.yaml (bump do api-deploy.yml), entao o Job sempre roda o digest que esta sendo implantado.
+# Waves: pg-main e' wave 1 e os Jobs provision* wave 2 (cluster-app.yaml, provision-*.yaml); SA e NetworkPolicy em 2,
+# Job em 3 (roda depois do pg-main existir, evita deadlock no bootstrap), Deployment da API em 4 (so aplica se o Job concluir).
+# Os Applications de infra sem anotacao (wave 0) nao sao bloqueados por um Job falho (verificado no cluster).
+# Force+Replace: spec.template de Job e' imutavel e o digest muda a cada bump; o Argo apaga e recria o Job.
+# Seguro re-executar (seed idempotente, advisory lock, lock de migracao do Kysely).
+# SEM ttlSecondsAfterFinished (o self-heal recriaria o Job apagado e o estado "failed" sumiria).
+# Segredo `portfolio-api-migrator` (DATABASE_URL, credencial OWNER) e' criado pelo dono (passo O2), fora do Git.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: portfolio-api-migrate
+  namespace: apps
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+automountServiceAccountToken: false
+imagePullSecrets:
+  - name: ocir-pull
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: portfolio-api-migrate
+  namespace: apps
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  podSelector:
+    matchLabels:
+      app: portfolio-api-migrate
+  # Ingress: nenhum (policyTypes lista Ingress sem regras = nega tudo).
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: databases
+          podSelector:
+            matchLabels:
+              cnpg.io/cluster: pg-main
+      ports:
+        - protocol: TCP
+          port: 5432
+    # OTLP gRPC: mesmo destino liberado para a API (mantem OTEL_EXPORTER_OTLP_ENDPOINT igual ao api.yaml).
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - protocol: TCP
+          port: 4317
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: portfolio-api-migrate
+  namespace: apps
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+    argocd.argoproj.io/sync-options: Force=true,Replace=true
+spec:
+  # SR-GO-2: 300s corta um Job travado (migracao + seed pequenos, NFR: segundos); 2 retries
+  # absorvem falha transitoria de conexao sem mascarar erro real (3 tentativas no total).
+  activeDeadlineSeconds: 300
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app: portfolio-api-migrate
+    spec:
+      restartPolicy: Never
+      serviceAccountName: portfolio-api-migrate
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: phx.ocir.io/axidysriu3ae/portfolio-api
+          imagePullPolicy: IfNotPresent
+          # distroless: o ENTRYPOINT e' node; `args` substitui so o CMD (igual ao api-image.yml e ao api.yaml).
+          args:
+            - --max-old-space-size=160
+            - --import
+            - ./dist/observability/otel.js
+            - dist/database/migrator/main.js
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1001
+            runAsGroup: 1001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          env:
+            - name: NODE_ENV
+              value: production
+            - name: SEED_PROFILE
+              value: production
+            # Prefixo COMPLETO (inclui portfolio-eobryandev-2.0/); o validador do seed rejeita qualquer outro.
+            - name: ASSETS_BASE_URL
+              value: https://objectstorage.us-phoenix-1.oraclecloud.com/n/axidysriu3ae/b/eobryandev/o/portfolio-eobryandev-2.0/
+            - name: LOG_LEVEL
+              value: info
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector-opentelemetry-collector.monitoring.svc.cluster.local:4317
+            - name: OTEL_SERVICE_NAME
+              value: portfolio-api-migrate
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: deployment.environment=production
+          envFrom:
+            - secretRef:
+                name: portfolio-api-migrator
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+              ephemeral-storage: 64Mi
+            limits:
+              cpu: 300m
+              memory: 256Mi
+              ephemeral-storage: 128Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

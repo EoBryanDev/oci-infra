@@ -1,6 +1,6 @@
 # portfolio-api: Deployment endurecido (SR-K8S-1/2), Service ClusterIP e ServiceAccount. SEM IngressRoute (SR-NET-1).
 # Imagem SOMENTE por digest: o `image:` abaixo e' um placeholder sem tag/digest que o
-# kustomization.yaml (images[], bump do api-deploy.yml) reescreve. Sem DATABASE_URL (EOB-227/221).
+# kustomization.yaml (images[], bump do api-deploy.yml) reescreve. DATABASE_URL (usuario RO) vem do Secret `portfolio-api`, criado pelo dono (O2, EOB-227).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -18,7 +18,8 @@ metadata:
   name: portfolio-api
   namespace: apps
   annotations:
-    argocd.argoproj.io/sync-wave: "0"
+    # Wave 4: depois do Job portfolio-api-migrate (wave 3, migrator.yaml).
+    argocd.argoproj.io/sync-wave: "4"
 spec:
   replicas: 1
   strategy:
@@ -73,6 +74,13 @@ spec:
               value: portfolio-api
             - name: OTEL_RESOURCE_ATTRIBUTES
               value: deployment.environment=production
+          # DATABASE_URL (RO) do Secret `portfolio-api` (nao-opcional: sem o Secret o pod novo falha com
+          # CreateContainerConfigError e o rollout para, os pods antigos seguem servindo).
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: portfolio-api
+                  key: DATABASE_URL
           resources:
             # NFR-C8: +50m CPU / +128Mi de request no no (design.md, EOB-214)
             requests:
