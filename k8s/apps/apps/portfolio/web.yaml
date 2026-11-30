@@ -68,6 +68,10 @@ spec:
             # Com FEATURE_CONTENT_API=false nenhuma chamada a API e' feita.
             - name: API_BASE_URL
               value: http://portfolio-api.apps.svc.cluster.local
+            # Prefixo publico do bucket de assets (Always Free). Obrigatorio em runtime (readContentEnv);
+            # sem ele toda secao cairia em "indisponivel" quando FEATURE_CONTENT_API=true. EOB-345.
+            - name: ASSETS_BASE_URL
+              value: https://objectstorage.us-phoenix-1.oraclecloud.com/n/axidysriu3ae/b/eobryandev/o/portfolio-eobryandev-2.0/
             - name: API_VERSION
               value: "1"
             - name: API_TIMEOUT_MS
