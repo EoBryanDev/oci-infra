@@ -57,7 +57,7 @@ variable "memory_per_node" {
 variable "cloudflare_api_token" {
   type        = string
   sensitive   = true
-  description = "Token API Cloudflare (template Edit zone DNS). Via secret TF_VAR_cloudflare_api_token."
+  description = "Token API Cloudflare escopado a zona synit.top com permissoes Zone > DNS: Edit, Zone > Zone Settings: Edit e Zone > Zone WAF: Edit. Via secret TF_VAR_cloudflare_api_token."
 }
 
 variable "cloudflare_zone_name" {
