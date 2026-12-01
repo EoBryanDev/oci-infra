@@ -24,7 +24,7 @@ data "cloudflare_ip_ranges" "cf" {}
 locals {
   cf_ports = [80, 443]
   cf_ingress_rules = [
-    for p in setproduct(data.cloudflare_ip_ranges.cf.ipv4_cidr_blocks, local.cf_ports) :
+    for p in setproduct(sort(data.cloudflare_ip_ranges.cf.ipv4_cidr_blocks), local.cf_ports) :
     { cidr = p[0], port = p[1] }
   ]
 }
@@ -34,6 +34,10 @@ resource "oci_core_security_list" "k3s_sec_list" {
   vcn_id         = oci_core_vcn.k3s_vcn.id
 
   lifecycle {
+    precondition {
+      condition     = length(data.cloudflare_ip_ranges.cf.ipv4_cidr_blocks) > 0
+      error_message = "A lista de IPv4 da Cloudflare veio vazia: abortando para nao remover o acesso HTTP/HTTPS."
+    }
     precondition {
       # 3 regras fixas (SSH, 10.0.0.0/16, 6443) + regras CF; limite OCI = 200 ingress por security list
       condition     = length(local.cf_ingress_rules) + 3 < 200
