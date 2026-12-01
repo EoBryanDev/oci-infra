@@ -31,3 +31,15 @@ variable "eobryandev_subdomain" {
   default     = "eobryandev"
   description = "Subdomínio do portfólio (ex: eobryandev -> eobryandev.synit.top)"
 }
+
+variable "image_rate_limit_requests" {
+  type        = number
+  default     = 30
+  description = "Requests por IP a cada 10 s em /_next/image antes do bloqueio de 10 s"
+}
+
+variable "hsts_max_age" {
+  type        = number
+  default     = 15552000 # 180 dias (~6 meses)
+  description = "HSTS max-age em segundos"
+}
