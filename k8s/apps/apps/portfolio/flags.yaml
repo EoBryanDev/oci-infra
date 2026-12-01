@@ -9,5 +9,5 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
 data:
-  FEATURE_CONTENT_API: "false"
+  FEATURE_CONTENT_API: "true"
   FEATURE_STORY_SECTION: "false"
