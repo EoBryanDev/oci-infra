@@ -1,5 +1,24 @@
 # oci-infra
 
+## Bootstrap do token Cloudflare
+
+O Terraform não consegue conceder permissões ao próprio token (ovo e galinha), então este passo é manual e único.
+
+1. Cloudflare → Manage Account → Account API Tokens → token `github-cicd-eobryandev`.
+2. Permissões (escopo: zona `synit.top`):
+   - Zone → DNS → Edit
+   - Zone → Zone Settings → Edit
+   - Zone → Zone WAF → Edit (rate limiting)
+   - Zone → Zone → Read
+3. Guardar o valor no secret do GitHub `TF_VAR_CLOUDFLARE_API_TOKEN`.
+
+Sem Zone WAF e Zone Settings Edit, a aplicação falha na borda (rate limit, SSL strict, HSTS).
+
+## Regras de operação
+
+- A aplicação (workflow `terraform.yml`, ação apply) roda só a partir da `main`, depois do merge dos PRs. Rodar a partir de uma branch sem os outros PRs destrói os recursos deles.
+- O drift mensal roda em `.github/workflows/terraform-drift.yml` (somente plan).
+
 ## Bucket publico de assets `eobryandev` (EOB-249)
 
 Um unico bucket (`us-phoenix-1`, `ObjectReadWithoutList`, Standard, versionamento com
