@@ -29,11 +29,13 @@ variable "ssh_public_key" {
 variable "meu_ip" {
   type        = string
   description = "Meu IP público com CIDR para liberar SSH"
+  sensitive   = true
 }
 
 variable "meu_ip_adm" {
   description = "IP da maquina adm para gerenciar o K3s"
   type        = string
+  sensitive   = true
 }
 
 variable "instance_shape" {
