@@ -3,9 +3,13 @@
 
 # Rate limit em /_next/image (otimizador de imagens, custo de CPU na origem).
 # Free plan: 1 regra por zona, periodo fixo de 10 s, bloqueio de 10 s, contagem por IP.
-# Em 2026-12-01 o repo nao tinha nenhum ruleset gerenciado; se a zona ja tiver uma regra
-# criada no dashboard (fase http_ratelimit), este recurso a SUBSTITUI no apply. Conferir no plan.
-# Escopo: host do portfolio + path, para nao afetar os outros subdominios da zona.
+# Em 2026-12-01 o repo nao tinha nenhum ruleset gerenciado. No provider v4 o create FALHA
+# (nao substitui) se a zona ja tiver um entrypoint na fase http_ratelimit. Antes do 1o apply:
+#   GET /zones/<zone_id>/rulesets/phases/http_ratelimit/entrypoint   (404 = livre; 200 = existe)
+# Se existir, importar em vez de criar:
+#   terraform import module.cloudflare.cloudflare_ruleset.image_rate_limit zone/<zone_id>/<ruleset_id>
+# Escopo: a expressao Free-plan valida NAO e escopada por host (sem http.host/starts_with),
+# entao tambem limita outros apps Next.js da zona (30 req/10s por IP+colo, aceito).
 resource "cloudflare_ruleset" "image_rate_limit" {
   zone_id     = data.cloudflare_zone.this.id
   name        = "portfolio image optimizer rate limit"
@@ -17,7 +21,7 @@ resource "cloudflare_ruleset" "image_rate_limit" {
     action      = "block"
     description = "Rate limit /_next/image"
     enabled     = true
-    expression  = "(http.host eq \"${var.eobryandev_subdomain}.${var.zone_name}\" and starts_with(http.request.uri.path, \"/_next/image\"))"
+    expression  = "(http.request.uri.path eq \"/_next/image\")"
 
     ratelimit {
       characteristics     = ["ip.src", "cf.colo.id"] # free plan: ip + colo
@@ -40,7 +44,7 @@ resource "cloudflare_zone_settings_override" "this" {
     always_use_https = "on"
     security_header {
       enabled            = true
-      max_age            = var.hsts_max_age # 6 meses; aumentar so apos validacao
+      max_age            = var.hsts_max_age # default 1 dia; subir p/ 15552000 em follow-up apos 1-2 semanas de HTTPS validado
       include_subdomains = false
       preload            = false
       nosniff            = false

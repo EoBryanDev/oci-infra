@@ -40,6 +40,6 @@ variable "image_rate_limit_requests" {
 
 variable "hsts_max_age" {
   type        = number
-  default     = 15552000 # 180 dias (~6 meses)
+  default     = 86400 # 1 dia; subir para 15552000 (6 meses) em follow-up apos 1-2 semanas de HTTPS verificado
   description = "HSTS max-age em segundos"
 }
