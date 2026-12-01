@@ -19,11 +19,13 @@ jobs:
   drift:
     name: "Terraform Plan (drift)"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: ./terraform
 
     env:
+      TF_BACKEND_PAR_URL: ${{ secrets.TF_BACKEND_PAR_URL }}
       TF_VAR_tenancy_ocid: ${{ secrets.OCI_TENANCY_OCID }}
       TF_VAR_user_ocid: ${{ secrets.OCI_USER_OCID }}
       TF_VAR_fingerprint: ${{ secrets.OCI_FINGERPRINT }}
@@ -42,10 +44,10 @@ jobs:
 
     steps:
       - name: "Checkout do código"
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: "Setup Terraform"
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: "1.16.1"
           terraform_wrapper: false
@@ -53,16 +55,26 @@ jobs:
       - name: "Terraform Init"
         run: |
           terraform init -input=false \
-            -backend-config="address=${{ secrets.TF_BACKEND_PAR_URL }}" \
+            -backend-config="address=$TF_BACKEND_PAR_URL" \
             -backend-config="update_method=PUT"
 
+      # Plan text is never printed or published: this repo is public and the
+      # plan contains IPs and OCIDs. Only addresses and actions are surfaced.
       - name: "Terraform Plan (detailed exit code)"
         id: plan
         run: |
           set +e
-          terraform plan -input=false -lock=false -detailed-exitcode -no-color | tee "$RUNNER_TEMP/plan.txt"
-          code=${PIPESTATUS[0]}
+          terraform plan -input=false -lock=false -detailed-exitcode -no-color -out="$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/plan.txt" 2>&1
+          code=$?
           echo "exitcode=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" = "1" ]; then
+            grep -E '^(Error|│ Error)' "$RUNNER_TEMP/plan.txt"
+          fi
+          if [ "$code" = "2" ]; then
+            terraform show -json "$RUNNER_TEMP/tfplan" | jq -r '(.resource_drift//[])[]|"drift \(.address)", (.resource_changes//[])[]|select(.change.actions!=["no-op"])|"\(.change.actions|join(",")) \(.address)"' > "$RUNNER_TEMP/summary.txt"
+            echo "Drifted/changed resources (addresses only):"
+            cat "$RUNNER_TEMP/summary.txt"
+          fi
           exit 0
 
       - name: "Open or update drift issue"
@@ -76,13 +88,11 @@ jobs:
             echo
             echo "Run: $RUN_URL"
             echo
-            echo "<details><summary>Plan output (truncated)</summary>"
+            echo "Resources (addresses and actions only; no values are published):"
             echo
             echo '```'
-            head -c 50000 "$RUNNER_TEMP/plan.txt"
-            echo
+            head -c 20000 "$RUNNER_TEMP/summary.txt"
             echo '```'
-            echo "</details>"
             echo
             echo "Plan only. Resolve via a PR and the owner-run apply (infra gate)."
           } > "$RUNNER_TEMP/body.md"
@@ -96,6 +106,8 @@ jobs:
 
       - name: "Fail on drift or plan error"
         if: steps.plan.outputs.exitcode != '0'
+        env:
+          PLAN_EXIT: ${{ steps.plan.outputs.exitcode }}
         run: |
-          echo "terraform plan exit code: ${{ steps.plan.outputs.exitcode }} (2 = drift, 1 = error)"
+          echo "terraform plan exit code: $PLAN_EXIT (2 = drift, 1 = error)"
           exit 1
