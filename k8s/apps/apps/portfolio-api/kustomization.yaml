@@ -8,6 +8,6 @@ resources:
 - networkpolicy.yaml
 - migrator.yaml
 images:
-- digest: sha256:cb6c76ac75e7aff97f113d8110ca0cda586f4ce58f8662784f3579120476e097
+- digest: sha256:f67a9bbef5c6cddface617dcad9dcafd2c854df99a9add9dd6fed38f6dcc1c65
   name: phx.ocir.io/axidysriu3ae/portfolio-api
   newName: phx.ocir.io/axidysriu3ae/portfolio-api
