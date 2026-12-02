@@ -1,6 +1,9 @@
 # Feature flags em runtime (ADR 0012): alternar por commit GitOps, sem rebuild.
 # 'true' = ligado; qualquer outro valor = desligado.
-# FEATURE_STORY_SECTION foi removida com a secao de historia (EOB-361/366).
+# FEATURE_CONTENT_API=true (EOB-345): o web le o conteudo da API portfolio-api (Service
+# 80 -> 3001, ver API_BASE_URL em web.yaml); se a API falhar, vale o stale-on-error.
+# FEATURE_STORY_SECTION foi removida com a secao de historia (EOB-361/366). Mudar so este
+# ConfigMap NAO reinicia o pod (envFrom e' lido no start): faca `kubectl rollout restart` apos o sync.
 apiVersion: v1
 kind: ConfigMap
 metadata:
