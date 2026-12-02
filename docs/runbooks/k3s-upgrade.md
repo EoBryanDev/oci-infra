@@ -5,6 +5,15 @@ Instalações novas usam a versão pinada; nós existentes só mudam com a tag `
 O worker já está em v1.37.2: nenhuma ação necessária nele.
 Todos os comandos Ansible abaixo rodam de dentro de `ansible/` (`cd ansible`) para carregar o `ansible.cfg`.
 
+## Forma suportada: workflow `K3s Master Upgrade`
+Actions > "K3s Master Upgrade" > Run workflow (`.github/workflows/k3s-upgrade.yml`).
+1. Rode primeiro com `mode=dry-run`: check + diff, versão/unit vivos e comparação automática das flags (falha em qualquer diferença; tabela no resumo do job).
+2. Com o dry-run verde, rode com `mode=apply`. O dry-run roda de novo e o job `apply` só começa após a aprovação do environment `infra` (Required reviewers). O apply faz o backup no master (k3s parado, `/var/backups/k3s-<run_id>.tgz`, 0600 root, não vira artifact), o upgrade e a verificação (nó Ready e Argo Synced/Healthy, até 10 min; falha no timeout).
+3. Pré-requisitos no repo: secret `SSH_PRIVATE_KEY`, variável `K3S_MASTER_HOST` (IP/DNS do master) e o environment `infra`.
+4. Falhou? Veja a seção Rollback abaixo. O backup fica no master (copie para fora, criptografado, quando possível).
+
+Os passos abaixo são o FALLBACK manual (e a referência do que o workflow automatiza).
+
 ## Janela e gate
 Requer o gate `infra` do owner. Janela estimada: 15 a 25 min; nó único = API e cargas do master indisponíveis durante o restart.
 
