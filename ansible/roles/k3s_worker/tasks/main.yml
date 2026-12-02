@@ -10,6 +10,7 @@
       sh -s - agent \
         --node-ip {{ ansible_default_ipv4.address }} \
         --flannel-iface {{ ansible_default_ipv4.interface }}
+  no_log: true
   args:
-    creates: /etc/rancher/k3s/k3s.yaml
+    creates: /etc/systemd/system/k3s-agent.service
   when: hostvars['master-node']['k3s_token'] is defined

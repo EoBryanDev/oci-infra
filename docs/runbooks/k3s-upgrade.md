@@ -1,21 +1,27 @@
 # Runbook: upgrade do K3s (master)
 
 Versão alvo: `k3s_version` em `ansible/group_vars/all.yml` (hoje `v1.37.2+k3s1`).
-Instalações novas já usam a versão pinada; nós existentes só mudam com a tag `k3s_upgrade`.
+Instalações novas usam a versão pinada; nós existentes só mudam com a tag `k3s_upgrade`.
+O worker já está em v1.37.2: nenhuma ação necessária nele.
+Todos os comandos Ansible abaixo rodam de dentro de `ansible/` (`cd ansible`) para carregar o `ansible.cfg`.
 
-## Antes (janela de manutenção, requer gate `infra` do owner)
-1. Avisar a janela: a API e as cargas do master ficam indisponíveis durante o restart do k3s (nó único = downtime).
-2. Backup do datastore e do token:
-   `sudo cp -a /var/lib/rancher/k3s/server /root/k3s-server-backup-$(date +%F)` (ou `k3s etcd-snapshot save` se etcd) e copiar `node-token`.
-3. Anotar a versão atual: `k3s --version` e o unit atual (`systemctl cat k3s`).
-4. Dry-run obrigatório: `ansible-playbook ansible/site.yml --tags k3s_upgrade --limit k3s_master --check --diff`.
-   Conferir que as flags (node-ip, advertise-address, node-external-ip, tls-san, flannel-iface) batem com o unit atual.
+## Janela e gate
+Requer o gate `infra` do owner. Janela estimada: 15 a 25 min; nó único = API e cargas do master indisponíveis durante o restart.
+
+## Antes
+1. Anotar a versão atual (`k3s --version`) e o unit vivo: `systemctl cat k3s`.
+2. Parar o k3s (`sudo systemctl stop k3s`) para um backup consistente do sqlite (ou usar `sqlite3 <db> ".backup <destino>"` com o k3s ligado; não usar `cp -a` com o banco em uso).
+3. Backup de: `/etc/systemd/system/k3s.service`, `/etc/systemd/system/k3s.service.env`, `/etc/rancher/k3s/`, `/var/lib/rancher/k3s/server/db/` e `/var/lib/rancher/k3s/server/token` (node-token).
+   Copiar para FORA do host, criptografado, com permissão 600 (o token dá acesso de join ao cluster). Nunca commitar.
+4. Dry-run obrigatório: `ansible-playbook site.yml --tags k3s_upgrade --limit k3s_master --check --diff`.
+   O modo check não executa o shell; a task de debug imprime `k3s_server_flags`.
+   Compare essa saída com o `ExecStart` de `systemctl cat k3s` no master. ABORTAR se houver QUALQUER diferença (flags completas vieram em commit posterior à primeira instalação; as flags do unit vivo não estão confirmadas).
 
 ## Aplicar
-Executado pelo owner: mesmo comando sem `--check`. Depois, `kubectl get nodes` e confirmar Argo `Synced/Healthy`.
-Workers: atualizar depois do master (reinstalar o agent com `INSTALL_K3S_VERSION` igual), um por vez.
+Executado pelo owner: mesmo comando sem `--check`. Depois: `kubectl get nodes` (Ready) e Argo Synced/Healthy.
+Critério de abortar/rollback: nó não Ready ou Argo sem sincronizar após 10 min.
 
 ## Rollback
-Reinstalar a versão anterior anotada: `curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=<anterior> sh -s - server <mesmas flags>`.
-Se o datastore foi migrado e não sobe, parar o k3s e restaurar o backup do passo 2, depois reinstalar a versão anterior.
+Reinstalar a versão anterior anotada: `curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=<anterior> sh -s - server <mesmas flags do unit anotado>`.
+Se o datastore não sobe: parar o k3s, restaurar o backup (db, token, unit, env, /etc/rancher/k3s) e reinstalar a versão anterior.
 Downgrade de minor não é suportado sem restaurar o backup.
