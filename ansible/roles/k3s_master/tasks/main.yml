@@ -2,22 +2,60 @@
 # Anota o IP privado para usar como advertise-address (evita endpoint
 # kubernetes 10.43.0.1 -> IP público, que quebra pod->API com i/o timeout).
 - name: Descobrir IP privado do master
+  tags: [k3s_upgrade]
   set_fact:
     k3s_private_ip: "{{ ansible_default_ipv4.address }}"
     k3s_public_ip: "{{ ansible_host }}"
 
+# Flags do server definidas em um só lugar: instalação e upgrade DEVEM passar
+# exatamente as mesmas flags, pois o instalador regrava o unit file systemd.
+- name: Definir flags do K3s server
+  tags: [k3s_upgrade]
+  set_fact:
+    k3s_server_flags: >-
+      --write-kubeconfig-mode 644
+      --node-ip {{ k3s_private_ip }}
+      --advertise-address {{ k3s_private_ip }}
+      --node-external-ip {{ k3s_public_ip }}
+      --tls-san {{ k3s_public_ip }}
+      --tls-san {{ k3s_private_ip }}
+      --flannel-iface {{ ansible_default_ipv4.interface }}
+
 - name: Instalar K3s Master (idempotente via config, não via creates)
   shell: |
-    curl -sfL https://get.k3s.io | sh -s - server \
-      --write-kubeconfig-mode 644 \
-      --node-ip {{ k3s_private_ip }} \
-      --advertise-address {{ k3s_private_ip }} \
-      --node-external-ip {{ k3s_public_ip }} \
-      --tls-san {{ k3s_public_ip }} \
-      --tls-san {{ k3s_private_ip }} \
-      --flannel-iface {{ ansible_default_ipv4.interface }}
+    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION={{ k3s_version }} sh -s - server {{ k3s_server_flags }}
   args:
     creates: /etc/rancher/k3s/k3s.yaml
+
+# Upgrade explícito: só roda com --tags k3s_upgrade (never) e se a versão
+# instalada difere da pinada. Exige janela de manutenção, backup e --check --diff.
+- name: Ler versão instalada do K3s
+  command: k3s --version
+  register: k3s_installed_version
+  changed_when: false
+  check_mode: false
+  tags: [never, k3s_upgrade]
+
+- name: Validar salto de versão (no máximo uma minor)
+  assert:
+    that:
+      - >-
+        (k3s_version | regex_search('^v1\\.(\\d+)', '\\1') | first | int)
+        - (k3s_installed_version.stdout | regex_search('v1\\.(\\d+)', '\\1') | first | int)
+        <= 1
+    fail_msg: "Upgrade de mais de uma minor não é suportado; faça em etapas."
+  tags: [never, k3s_upgrade]
+
+- name: Mostrar flags calculadas (comparar com ExecStart de 'systemctl cat k3s')
+  debug:
+    msg: "{{ k3s_server_flags }}"
+  tags: [never, k3s_upgrade]
+
+- name: Atualizar K3s Master para a versão pinada (mesmas flags do unit atual)
+  shell: |
+    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION={{ k3s_version }} sh -s - server {{ k3s_server_flags }}
+  when: ('k3s version ' ~ k3s_version ~ ' ') not in k3s_installed_version.stdout
+  tags: [never, k3s_upgrade]
 
 - name: Aguardar a geração do Token do Cluster
   wait_for:
