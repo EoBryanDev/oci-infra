@@ -4,6 +4,7 @@ resources:
 - web.yaml
 - flags.yaml
 - middleware.yaml
+- networkpolicy.yaml
 # O pipeline web-deploy.yml (repo da app) atualiza o digest da imagem a cada push em main
 # (commit `chore: portfolio-web <sha>`, via `kustomize edit set image`). So digest; nunca newTag/:latest.
 images:

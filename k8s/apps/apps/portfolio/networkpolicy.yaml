@@ -1,0 +1,63 @@
+# SR-NET-3 (EOB-334): pods `app: portfolio-web` NAO alcancam o metadata da OCI (169.254.169.254).
+# Primeira politica, PERMISSIVA de proposito: so Egress (Ingress intocado: Traefik e sondas do kubelet
+# seguem funcionando) e todo o resto do egress continua aberto (443 externo do /_next/image, DNS, API, OTel).
+# Nao confundir com o rascunho mais restritivo em ../portfolio-api/optional/ (continua inativo).
+#
+# k3s usa o controlador de NetworkPolicy embutido (kube-router); o cluster usa os CIDRs padrao
+# (ansible/roles/k3s_master nao passa --cluster-cidr/--service-cidr: pods 10.42.0.0/16, services 10.43.0.0/16).
+# kube-router traduz ipBlock em ipset: `0.0.0.0/0` vira 0.0.0.0/1 + 128.0.0.0/1 e cada `except` vira entrada
+# `nomatch` (pkg/controllers/netpol/policy.go). O filtro roda depois do DNAT do kube-proxy, entao o destino
+# ja e' o IP do pod (10.42.x) e cai no ipBlock. Mesmo assim DNS, API e OTel tem regras explicitas por
+# seletor, para nao depender da semantica de ipBlock para IPs internos (a spec do K8s a deixa em aberto).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: portfolio-web-deny-metadata
+  namespace: apps
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchLabels:
+      app: portfolio-web
+  policyTypes:
+    - Egress
+  egress:
+    # Tudo, em todas as portas, exceto o endpoint de metadata da OCI
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.169.254/32
+    # DNS (CoreDNS no kube-system, label k8s-app=kube-dns)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # web -> API (Service portfolio-api 80 -> targetPort 3001; a politica ve a porta do pod)
+    - to:
+        - podSelector:
+            matchLabels:
+              app: portfolio-api
+      ports:
+        - protocol: TCP
+          port: 3001
+    # OTel collector (ns monitoring) OTLP gRPC
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: opentelemetry-collector
+      ports:
+        - protocol: TCP
+          port: 4317
