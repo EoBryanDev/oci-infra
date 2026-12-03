@@ -1,17 +1,23 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: provision-portfolio-ro
+  # Sufixo -gN = geração da senha do role (SR-SEC-3, EOB-336). Job completo
+  # não re-executa no sync e o template é imutável, então ROTACIONAR = trocar
+  # o Secret (passo R1) e incrementar N num PR: o Argo cria o Job novo (roda
+  # uma vez) e o prune apaga o anterior. NÃO usar Force/Replace aqui: no
+  # cluster isso recria o Job a cada sync do app com qualquer diff (visto no
+  # portfolio-api-migrate em 2026-12-03), o que aplicaria uma senha trocada
+  # no Secret antes da hora. Runbook: docs/runbooks/portfolio-db-credentials.md
+  name: provision-portfolio-ro-g2
   namespace: databases
   annotations:
     # Role somente-leitura do runtime do portfólio (SR-DB-1/3, EOB-206).
     # Wave 3 (não 2): o ALTER ROLE ... IN DATABASE precisa que o banco
     # "eobryandev-portifolio" já exista, e quem o cria é provision-portfolio
-    # (wave 2). Job completo não re-executa no sync; nome novo porque o
-    # template do provision-portfolio é imutável.
-    # PRÉ-REQUISITO (owner, ANTES do merge): Secret portfolio-db-ro no ns
-    # databases (passo O1 do design D-221-2). Sem ele o pod fica em
-    # CreateContainerConfigError e o sync não avança.
+    # (wave 2).
+    # PRÉ-REQUISITO (owner): Secret portfolio-db-ro no ns databases (passo O1
+    # do runbook). Sem ele o pod fica em CreateContainerConfigError e o sync
+    # não avança.
     # Grants de objetos (USAGE/SELECT/default privileges) e os REVOKE FROM
     # PUBLIC (SR-DB-4) são da migration 0001; este Job NÃO concede escrita.
     argocd.argoproj.io/sync-wave: "3"
@@ -35,8 +41,7 @@ spec:
                 secretKeyRef:
                   name: pg-main-app
                   key: password
-            # Senha do role ro: só via env; o psql a lê com \getenv e a usa
-            # como variável (:'pw'), nunca na linha de comando.
+            # Senha do role ro: só via env, nunca na linha de comando.
             - name: RO_PASSWORD
               valueFrom:
                 secretKeyRef:
@@ -48,12 +53,34 @@ spec:
             - |
               set -euo pipefail
               [ -n "${RO_PASSWORD:-}" ] || { echo "RO_PASSWORD vazio" >&2; exit 1; }
+              # O servidor recebe só o verificador SCRAM-SHA-256 (RFC 5802/7677,
+              # 4096 iterações, salt de 16 bytes), calculado aqui com o perl da
+              # imagem. Assim nem log_min_error_statement (default "error": um
+              # ALTER ROLE que falha é logado com o texto) nem log_statement
+              # gravam a senha em claro no csvlog/stdout -> Loki. A senha entra
+              # no perl via env e o verificador no psql via \getenv; nada vai
+              # para argv (lista de processos). Senha restrita a [A-Za-z0-9]
+              # (SASLprep vira identidade; URL sem encoding).
+              RO_VERIFIER=$(perl -MDigest::SHA=hmac_sha256,sha256 -MMIME::Base64 -e '
+                my $p = $ENV{RO_PASSWORD};
+                die "RO_PASSWORD fora de [A-Za-z0-9]{24,}\n" unless $p =~ /\A[A-Za-z0-9]{24,}\z/;
+                open(my $r, "<:raw", "/dev/urandom") or die "urandom\n";
+                read($r, my $s, 16) == 16 or die "salt\n";
+                my $n = 4096; my $u = hmac_sha256($s . pack("N", 1), $p); my $h = $u;
+                for (2 .. $n) { $u = hmac_sha256($u, $p); $h ^= $u }
+                my $ck = hmac_sha256("Client Key", $h); my $sk = hmac_sha256("Server Key", $h);
+                print "SCRAM-SHA-256\$" . $n . ":" . encode_base64($s, "") . "\$"
+                  . encode_base64(sha256($ck), "") . ":" . encode_base64($sk, "");
+              ')
+              case "$RO_VERIFIER" in SCRAM-SHA-256\$4096:*) ;; *) echo "verificador invalido" >&2; exit 1;; esac
+              export RO_VERIFIER
+              unset RO_PASSWORD
               # \getenv (psql >= 15) + :'pw' (literal escapado pelo psql).
               # $do$ porque o K8s colapsa $$ em command/args. A interpolação
               # de variável não ocorre dentro de DO, por isso a senha vai em
               # ALTER ROLE fora do bloco.
               psql -d postgres -v ON_ERROR_STOP=1 <<'SQL'
-              \getenv pw RO_PASSWORD
+              \getenv pw RO_VERIFIER
               DO $do$
               BEGIN
                 IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'eobryandev_portifolio_ro') THEN
