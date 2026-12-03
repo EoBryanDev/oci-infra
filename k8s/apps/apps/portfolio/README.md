@@ -11,7 +11,7 @@ Deploy GitOps do portfólio (`portfolio-eobryandev-2.0`).
 | Arquivo | Conteudo |
 |---|---|
 | `web.yaml` | ServiceAccount `portfolio-web` (sem token), Deployment endurecido, Service, IngressRoute (host `eobryandev.synit.top`, sem rota de API) |
-| `flags.yaml` | ConfigMap `portfolio-flags` (`FEATURE_CONTENT_API`, `FEATURE_STORY_SECTION`), injetado via `envFrom` |
+| `flags.yaml` | ConfigMap `portfolio-flags` (`FEATURE_CONTENT_API`), injetado via `envFrom` |
 | `middleware.yaml` | Traefik `InFlightReq` `portfolio-inflight` (amount 50), usado no IngressRoute |
 | `kustomization.yaml` | `resources` + `images[]` com digest (editado pelo pipeline) |
 
