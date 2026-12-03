@@ -2,6 +2,7 @@
 # Aplicar o do web pode derrubar o site vivo (origem do trafego do Traefik, egress externo do Next, sondas)
 # e nao foi verificado: so ligar em PR proprio, com SR-NET-4 e fallback de revert. O do migrator pode
 # entrar com o Job (EOB-265). Seletores `app: portfolio-web` / `app: portfolio-api-migrator`.
+# O web ja tem uma politica ATIVA e permissiva (so bloqueia o metadata): ../../portfolio/networkpolicy.yaml (EOB-334).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
