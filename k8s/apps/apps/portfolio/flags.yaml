@@ -1,6 +1,6 @@
 # Feature flags em runtime (ADR 0012): alternar por commit GitOps, sem rebuild.
-# 'true' = ligado; qualquer outro valor = desligado. Os dois ficam DESLIGADOS ate
-# a API existir (EOB-214/218) e o smoke de producao passar.
+# 'true' = ligado; qualquer outro valor = desligado.
+# FEATURE_STORY_SECTION foi removida com a secao de historia (EOB-361/366).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -10,4 +10,3 @@ metadata:
     argocd.argoproj.io/sync-wave: "-1"
 data:
   FEATURE_CONTENT_API: "true"
-  FEATURE_STORY_SECTION: "false"
