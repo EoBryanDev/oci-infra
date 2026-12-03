@@ -25,3 +25,6 @@ ansible/inventory/hosts.ini
 *.pub
 *.key
 id_rsa*
+# Python
+__pycache__/
+*.pyc
