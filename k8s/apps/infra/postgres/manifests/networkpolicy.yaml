@@ -1,0 +1,124 @@
+# SR-NET-5: so as origens mapeadas AO VIVO (03/12/2026) alcancam os pods do pg-main.
+# Antes deste arquivo nao havia NetworkPolicy no ns `databases`: qualquer pod do cluster abria 5432.
+#
+# Escopo:
+# - SO Ingress. Egress intocado: o sidecar `plugin-barman-cloud` (WAL/base backup para o Object
+#   Storage da OCI), DNS e replicacao de saida continuam livres.
+# - Seleciona SO `cnpg.io/cluster: pg-main` (instancias e, num scale-up futuro, os Jobs join/clone do
+#   CNPG, que levam o mesmo label). Os Jobs provision-* deste namespace NAO sao selecionados (nao
+#   recebem conexoes). Nao ha outro Cluster/banco no namespace.
+# - UMA politica so, de proposito: com varios objetos o primeiro aplicado isolaria o pod antes de os
+#   outros existirem (janela de corte durante o sync).
+#
+# Origem / porta (mapeado com kubectl get + metricas cnpg_backends_total do Prometheus):
+#   operator CNPG  cnpg-system app.kubernetes.io/name=cloudnative-pg  8000 (status, HTTPS) + 5432
+#                  (exemplo de NetworkPolicy da documentacao do CNPG: o operator precisa de ambas)
+#   instancias     databases   cnpg.io/cluster=pg-main               5432 + 8000 (replicacao/pg_rewind/
+#                  clone se `instances` > 1; hoje ha 1 instancia, a regra e' inerte)
+#   kubelet        nos 10.0.0.5/32 e 10.0.0.123/32                    8000 (sondas startupz/healthz/readyz).
+#                  Cinto e suspensorio: o kube-router do k3s ja aceita trafego da propria node para pods
+#                  locais (evidencia: a API em apps passa as sondas ha 4 dias saindo do cni0 10.42.1.1, fora
+#                  do ipBlock dela). Mesmo padrao de ../../../apps/portfolio-api/networkpolicy.yaml.
+#   Prometheus     monitoring  app.kubernetes.io/name=prometheus     9187 (PodMonitor pg-main-instance-metrics)
+#   portfolio-api  apps        app=portfolio-api                     5432 (role eobryandev_portifolio_ro)
+#   migrator       apps        app=portfolio-api-migrate             5432 (Job, role owner)
+#   palpitai-web   apps        app=palpitai-web                      5432 (DATABASE_URL -> pg-main-rw, db palpitai)
+#   palpitai mig.  apps        batch.kubernetes.io/job-name=palpitai-migrate  5432 (Job sem label `app`)
+#   provision-*    databases   batch.kubernetes.io/job-name in (provision-palpitai, provision-portfolio,
+#                              provision-portfolio-ro)               5432
+# NOVO consumidor (outro app, novo Job provision-*) = nova entrada aqui no mesmo PR que o cria.
+#
+# Wave -1, igual as demais NetworkPolicy do repo: entra antes do Cluster (wave 0) e dos Jobs
+# provision-* (2/3). O namespace ja existe nessa hora (CreateNamespace=true no cluster-app.yaml).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pg-main-allow-ingress
+  namespace: databases
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: pg-main
+  policyTypes:
+    - Ingress
+  ingress:
+    # Operator CNPG (documentacao do CNPG: status port 8000 + 5432)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: cnpg-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: cloudnative-pg
+      ports:
+        - protocol: TCP
+          port: 8000
+        - protocol: TCP
+          port: 5432
+    # Instancias do proprio cluster entre si (replicacao/clone/pg_rewind quando instances > 1)
+    - from:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: pg-main
+      ports:
+        - protocol: TCP
+          port: 5432
+        - protocol: TCP
+          port: 8000
+    # Sondas do kubelet (HTTPS 8000): IPs dos dois nos, /32 (ver cabecalho)
+    - from:
+        - ipBlock:
+            cidr: 10.0.0.5/32
+        - ipBlock:
+            cidr: 10.0.0.123/32
+      ports:
+        - protocol: TCP
+          port: 8000
+    # Prometheus (kube-prometheus) raspando o exporter do instance-manager
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - protocol: TCP
+          port: 9187
+    # Clientes SQL no ns apps
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: apps
+          podSelector:
+            matchExpressions:
+              - key: app
+                operator: In
+                values:
+                  - portfolio-api
+                  - portfolio-api-migrate
+                  - palpitai-web
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: apps
+          podSelector:
+            matchLabels:
+              batch.kubernetes.io/job-name: palpitai-migrate
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Jobs de provisionamento do proprio namespace
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: batch.kubernetes.io/job-name
+                operator: In
+                values:
+                  - provision-palpitai
+                  - provision-portfolio
+                  - provision-portfolio-ro
+      ports:
+        - protocol: TCP
+          port: 5432

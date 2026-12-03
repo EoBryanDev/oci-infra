@@ -2,6 +2,8 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ns.yaml
+  # SR-NET-5: ingress do pg-main restrito as origens mapeadas (ver o cabecalho do arquivo).
+  - networkpolicy.yaml
   - cluster.yaml
   # O destino de backup é um CR próprio desde a migração para o plugin CNPG-I.
   # Tem de estar NESTA lista: o ArgoCD detecta o kustomization.yaml e renderiza
