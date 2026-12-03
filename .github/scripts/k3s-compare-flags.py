@@ -8,6 +8,9 @@ Uso: k3s-compare-flags.py <log-do-playbook> <saida-do-systemctl-cat> [<resumo.md
   o binario/subcomando (`k3s server`).
 - Normaliza: cada flag vira um par "--flag valor"; a comparacao ignora ordem e espaco.
 - Sai com 1 em QUALQUER diferenca (faltando ou sobrando), 2 se nao conseguir parsear.
+- Unica excecao (EOB-369): o par ALLOWED_DIFFS (Ansible `--write-kubeconfig-mode 0600`
+  x unit vivo `--write-kubeconfig-mode 644`) e reportado como diferenca esperada e nao falha.
+  O proximo upgrade regrava o unit com 0600 e o par deixa de aparecer.
 """
 import json
 import re
@@ -35,6 +38,27 @@ def pairs(tokens):
             out.append(tok)
             i += 1
     return out
+
+
+# (esperado no Ansible, presente no unit vivo): diferencas conhecidas e aceitas.
+# Somente pares EXATOS; qualquer outra diferenca continua falhando.
+ALLOWED_DIFFS = (
+    ("--write-kubeconfig-mode 0600", "--write-kubeconfig-mode 644"),
+)
+
+
+def compare(exp, live):
+    """Retorna (missing, extra, allowed): missing = so no Ansible, extra = so no unit vivo,
+    allowed = pares de ALLOWED_DIFFS encontrados (removidos de missing/extra)."""
+    missing = Counter(exp) - Counter(live)
+    extra = Counter(live) - Counter(exp)
+    allowed = []
+    for want, have in ALLOWED_DIFFS:
+        if missing[want] > 0 and extra[have] > 0:
+            missing[want] -= 1
+            extra[have] -= 1
+            allowed.append((want, have))
+    return sorted(missing.elements()), sorted(extra.elements()), allowed
 
 
 def expected_flags(log_text):
@@ -72,9 +96,8 @@ def main():
         print(f"ERRO ao ler flags: {err}")
         return 2
 
-    ce, cl = Counter(exp), Counter(live)
-    missing = sorted((ce - cl).elements())  # esperadas pelo Ansible, ausentes no unit vivo
-    extra = sorted((cl - ce).elements())    # no unit vivo, que o Ansible removeria
+    # missing: esperadas pelo Ansible, ausentes no unit vivo; extra: no unit vivo, que o Ansible removeria
+    missing, extra, allowed = compare(exp, live)
 
     report = [
         "### Flags do k3s: Ansible (k3s_server_flags) x unit vivo (ExecStart)",
@@ -82,16 +105,32 @@ def main():
         "| Ansible (calculado) | Unit vivo |",
         "|---|---|",
     ]
+    allowed_exp = {w for w, _ in allowed}
+    allowed_live = {h for _, h in allowed}
+
+    def cell(value, allowed_values):
+        if not value:
+            return ""
+        mark = " (diferenca permitida)" if value in allowed_values else ""
+        return f"`{value}`{mark}"
+
     se, sl = sorted(exp), sorted(live)
     for i in range(max(len(se), len(sl))):
         a = se[i] if i < len(se) else ""
         b = sl[i] if i < len(sl) else ""
-        report.append(f"| `{a}` | `{b}` |")
+        report.append(f"| {cell(a, allowed_exp)} | {cell(b, allowed_live)} |")
     report.append("")
+    for want, have in allowed:
+        report.append(
+            f"- diferenca PERMITIDA (esperada, EOB-369): Ansible `{want}` x unit vivo `{have}`"
+            " (o upgrade regrava o unit com o valor do Ansible)"
+        )
     if missing or extra:
         report.append("**DIFERENCA** (o upgrade reescreveria o unit): abortar.")
         report += [f"- so no Ansible: `{x}`" for x in missing]
         report += [f"- so no unit vivo: `{x}`" for x in extra]
+    elif allowed:
+        report.append("**Sem diferencas alem das permitidas.**")
     else:
         report.append("**Sem diferencas.**")
     text = "\n".join(report)

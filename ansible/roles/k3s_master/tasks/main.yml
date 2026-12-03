@@ -1,4 +1,18 @@
 ---
+# Valida a versão pinada e o pin do instalador ANTES de qualquer uso
+# (k3s_version vai para o ambiente do instalador; formato vX.Y.Z+k3sN).
+- name: Validar k3s_version e o pin do instalador
+  tags: [k3s_upgrade]
+  assert:
+    that:
+      - k3s_version is string
+      - k3s_version is match('^v\\d+\\.\\d+\\.\\d+\\+k3s\\d+$')
+      - k3s_version is not search('\\s')
+      - k3s_install_script_commit is match('^[0-9a-f]{40}$')
+      - k3s_install_script_sha256 is match('^[0-9a-f]{64}$')
+    fail_msg: "k3s_version deve ser vX.Y.Z+k3sN e o instalador precisa de commit (40 hex) e sha256 (64 hex) em group_vars/all.yml."
+    quiet: true
+
 # Anota o IP privado para usar como advertise-address (evita endpoint
 # kubernetes 10.43.0.1 -> IP público, que quebra pod->API com i/o timeout).
 - name: Descobrir IP privado do master
@@ -9,11 +23,12 @@
 
 # Flags do server definidas em um só lugar: instalação e upgrade DEVEM passar
 # exatamente as mesmas flags, pois o instalador regrava o unit file systemd.
+# --write-kubeconfig-mode 0600: o k3s regrava o kubeconfig a cada start com este modo.
 - name: Definir flags do K3s server
   tags: [k3s_upgrade]
   set_fact:
     k3s_server_flags: >-
-      --write-kubeconfig-mode 644
+      --write-kubeconfig-mode {{ k3s_kubeconfig_mode }}
       --node-ip {{ k3s_private_ip }}
       --advertise-address {{ k3s_private_ip }}
       --node-external-ip {{ k3s_public_ip }}
@@ -21,11 +36,31 @@
       --tls-san {{ k3s_private_ip }}
       --flannel-iface {{ ansible_default_ipv4.interface }}
 
-- name: Instalar K3s Master (idempotente via config, não via creates)
-  shell: |
-    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION={{ k3s_version }} sh -s - server {{ k3s_server_flags }}
-  args:
+- name: Verificar se o K3s Master já está instalado
+  tags: [k3s_upgrade]
+  stat:
+    path: /etc/rancher/k3s/k3s.yaml
+  register: k3s_master_kubeconfig
+
+# Instalador baixado do commit da tag pinada e verificado por sha256 (falha se divergir).
+# Só baixa em nó novo: nó já instalado não depende do GitHub num run normal.
+- name: Baixar instalador do K3s pinado (sha256 verificado)
+  get_url:
+    url: "{{ k3s_install_script_url }}"
+    dest: "{{ k3s_install_script_path }}"
+    checksum: "sha256:{{ k3s_install_script_sha256 }}"
+    owner: root
+    group: root
+    mode: "0700"
+  when: not k3s_master_kubeconfig.stat.exists
+
+# Sem shell: `command` não interpreta metacaracteres e a versão vai por variável de ambiente.
+- name: Instalar K3s Master (só em nó novo, via creates)
+  command:
+    cmd: "sh {{ k3s_install_script_path }} server {{ k3s_server_flags }}"
     creates: /etc/rancher/k3s/k3s.yaml
+  environment:
+    INSTALL_K3S_VERSION: "{{ k3s_version }}"
 
 # Upgrade explícito: só roda com --tags k3s_upgrade (never) e se a versão
 # instalada difere da pinada. Exige janela de manutenção, backup e --check --diff.
@@ -36,14 +71,23 @@
   check_mode: false
   tags: [never, k3s_upgrade]
 
-- name: Validar salto de versão (no máximo uma minor)
+# Mesma major; minor igual ou +1; nunca downgrade (diferença negativa).
+- name: Validar salto de versão (mesma major, no máximo +1 minor, sem downgrade)
   assert:
     that:
+      - k3s_installed_version.stdout is search('k3s version v\\d+\\.\\d+\\.\\d+')
       - >-
-        (k3s_version | regex_search('^v1\\.(\\d+)', '\\1') | first | int)
-        - (k3s_installed_version.stdout | regex_search('v1\\.(\\d+)', '\\1') | first | int)
+        (k3s_version | regex_search('^v(\\d+)\\.', '\\1') | first | int)
+        == (k3s_installed_version.stdout | regex_search('k3s version v(\\d+)\\.', '\\1') | first | int)
+      - >-
+        (k3s_version | regex_search('^v\\d+\\.(\\d+)\\.', '\\1') | first | int)
+        - (k3s_installed_version.stdout | regex_search('k3s version v\\d+\\.(\\d+)\\.', '\\1') | first | int)
+        >= 0
+      - >-
+        (k3s_version | regex_search('^v\\d+\\.(\\d+)\\.', '\\1') | first | int)
+        - (k3s_installed_version.stdout | regex_search('k3s version v\\d+\\.(\\d+)\\.', '\\1') | first | int)
         <= 1
-    fail_msg: "Upgrade de mais de uma minor não é suportado; faça em etapas."
+    fail_msg: "Upgrade só na mesma major e no máximo uma minor acima; downgrade não é suportado (rollback = restaurar backup, ver runbook)."
   tags: [never, k3s_upgrade]
 
 - name: Mostrar flags calculadas (comparar com ExecStart de 'systemctl cat k3s')
@@ -51,9 +95,22 @@
     msg: "{{ k3s_server_flags }}"
   tags: [never, k3s_upgrade]
 
+- name: Baixar instalador do K3s pinado para o upgrade (sha256 verificado)
+  get_url:
+    url: "{{ k3s_install_script_url }}"
+    dest: "{{ k3s_install_script_path }}"
+    checksum: "sha256:{{ k3s_install_script_sha256 }}"
+    owner: root
+    group: root
+    mode: "0700"
+  when: ('k3s version ' ~ k3s_version ~ ' ') not in k3s_installed_version.stdout
+  tags: [never, k3s_upgrade]
+
 - name: Atualizar K3s Master para a versão pinada (mesmas flags do unit atual)
-  shell: |
-    curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION={{ k3s_version }} sh -s - server {{ k3s_server_flags }}
+  command:
+    cmd: "sh {{ k3s_install_script_path }} server {{ k3s_server_flags }}"
+  environment:
+    INSTALL_K3S_VERSION: "{{ k3s_version }}"
   when: ('k3s version ' ~ k3s_version ~ ' ') not in k3s_installed_version.stdout
   tags: [never, k3s_upgrade]
 
@@ -69,3 +126,20 @@
 - name: Salvar Token como variável global
   set_fact:
     k3s_token: "{{ node_token_raw.content | b64decode | trim }}"
+
+# Nó já instalado com --write-kubeconfig-mode 644 no unit: o chmod abaixo vale até o
+# próximo restart do k3s; o upgrade regrava o unit com 0600 e torna isso permanente.
+- name: Aguardar o kubeconfig do K3s
+  tags: [k3s_upgrade]
+  wait_for:
+    path: /etc/rancher/k3s/k3s.yaml
+  when: k3s_master_kubeconfig.stat.exists or not ansible_check_mode
+
+- name: Garantir kubeconfig do K3s só para o root (0600)
+  tags: [k3s_upgrade]
+  file:
+    path: /etc/rancher/k3s/k3s.yaml
+    owner: root
+    group: root
+    mode: "{{ k3s_kubeconfig_mode }}"
+  when: k3s_master_kubeconfig.stat.exists or not ansible_check_mode
