@@ -5,23 +5,39 @@ Instalações novas usam a versão pinada; nós existentes só mudam com a tag `
 O worker já está em v1.37.2: nenhuma ação necessária nele.
 Todos os comandos Ansible abaixo rodam de dentro de `ansible/` (`cd ansible`) para carregar o `ansible.cfg`.
 
+O instalador nunca é executado via `curl get.k3s.io | sh`: os roles baixam o `install.sh` do
+commit da tag pinada (`k3s_install_script_commit`), verificam o sha256 (`k3s_install_script_sha256`)
+e só então o executam com `INSTALL_K3S_VERSION`. Um sha256 divergente falha a task antes de executar qualquer coisa.
+
+## Trocar a versão pinada (PR, antes da janela)
+1. `k3s_version` no formato `vX.Y.Z+k3sN` (um assert rejeita qualquer outro formato).
+2. Commit da tag: `gh api "repos/k3s-io/k3s/git/ref/tags/<k3s_version>" -q .object.sha` -> `k3s_install_script_commit` (as tags do k3s são leves: `.object.type` deve ser `commit`).
+3. Hash do instalador: `curl -sfL "https://raw.githubusercontent.com/k3s-io/k3s/<commit>/install.sh" | sha256sum` -> `k3s_install_script_sha256`.
+4. O upgrade aceita somente a mesma major e minor igual ou +1; downgrade é rejeitado pelo assert (rollback é manual, ver abaixo).
+
 ## Janela e gate
 Requer o gate `infra` do owner. Janela estimada: 15 a 25 min; nó único = API e cargas do master indisponíveis durante o restart.
 
 ## Antes
 1. Anotar a versão atual (`k3s --version`) e o unit vivo: `systemctl cat k3s`.
 2. Dry-run obrigatório, com o k3s ainda LIGADO (assim abortar aqui não deixa a API fora): `cd ansible` e rodar o playbook `site.yml` com `--tags k3s_upgrade --limit k3s_master --check --diff`.
-   O modo check não executa o shell; a task de debug imprime `k3s_server_flags`.
+   O modo check não executa o instalador; a task de debug imprime `k3s_server_flags`.
    Compare essa saída com o `ExecStart` de `systemctl cat k3s` no master. ABORTAR se houver QUALQUER diferença (flags completas vieram em commit posterior à primeira instalação; as flags do unit vivo não estão confirmadas).
+   Única diferença esperada e intencional (EOB-369): `--write-kubeconfig-mode` passa de `644` para `0600`. O upgrade regrava o unit com `0600`; o kubeconfig `/etc/rancher/k3s/k3s.yaml` fica legível só pelo root.
 3. Parar o k3s (`sudo systemctl stop k3s`) para um backup consistente. O `sqlite3` não vem instalado por padrão no Ubuntu; não usar `cp -a` com o banco em uso. Se abortar daqui em diante, religar com `sudo systemctl start k3s`.
 4. Backup de: `/etc/systemd/system/k3s.service`, `/etc/systemd/system/k3s.service.env`, `/etc/rancher/k3s/` e a pasta inteira `/var/lib/rancher/k3s/server/` (db, tls, cred e o node-token).
    Copiar para FORA do host, criptografado, com permissão 600 (o token dá acesso de join ao cluster). Nunca commitar.
 
 ## Aplicar
-Executado pelo owner: mesmo comando sem `--check`. Depois: `kubectl get nodes` (Ready) e Argo Synced/Healthy.
+Executado pelo owner: mesmo comando sem `--check`. Depois, no master: `sudo k3s kubectl get nodes` (Ready) e Argo Synced/Healthy.
+Com o kubeconfig em 0600, `kubectl` no master exige `sudo` (os roles Ansible já rodam com `become`).
 Critério de abortar/rollback: nó não Ready ou Argo sem sincronizar após 10 min.
 
 ## Rollback
-Reinstalar a versão anterior anotada: `curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=<anterior> sh -s - server <mesmas flags do unit anotado>`.
+Reinstalar a versão anterior anotada com o instalador pinado DAQUELA versão (nunca `curl | sh`), como root no master:
+1. `curl -sfL -o /root/k3s-install.sh "https://raw.githubusercontent.com/k3s-io/k3s/<commit-da-tag-anterior>/install.sh"`
+2. `echo "<sha256-do-instalador-anterior>  /root/k3s-install.sh" | sha256sum -c -` (ABORTAR se não for `OK`; os valores anteriores estão no histórico git de `group_vars/all.yml`).
+3. `INSTALL_K3S_VERSION='<anterior>' sh /root/k3s-install.sh server <mesmas flags do unit anotado>`.
+
 Se o datastore não sobe: parar o k3s, restaurar o backup (db, token, unit, env, /etc/rancher/k3s) e reinstalar a versão anterior.
-Downgrade de minor não é suportado sem restaurar o backup.
+Downgrade de minor não é suportado sem restaurar o backup (o playbook rejeita downgrade).

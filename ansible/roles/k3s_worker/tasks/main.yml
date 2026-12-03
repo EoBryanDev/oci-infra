@@ -1,16 +1,49 @@
 ---
+# Valida a versão pinada e o pin do instalador ANTES de qualquer uso
+# (k3s_version vai para o ambiente do instalador; formato vX.Y.Z+k3sN).
+- name: Validar k3s_version e o pin do instalador
+  assert:
+    that:
+      - k3s_version is string
+      - k3s_version is match('^v\\d+\\.\\d+\\.\\d+\\+k3s\\d+$')
+      - k3s_version is not search('\\s')
+      - k3s_install_script_commit is match('^[0-9a-f]{40}$')
+      - k3s_install_script_sha256 is match('^[0-9a-f]{64}$')
+    fail_msg: "k3s_version deve ser vX.Y.Z+k3sN e o instalador precisa de commit (40 hex) e sha256 (64 hex) em group_vars/all.yml."
+    quiet: true
+
+- name: Verificar se o K3s Worker já está instalado
+  stat:
+    path: /etc/systemd/system/k3s-agent.service
+  register: k3s_agent_unit
+
+# Instalador baixado do commit da tag pinada e verificado por sha256 (falha se divergir).
+# Só baixa em nó novo: nó já instalado não depende do GitHub num run normal.
+- name: Baixar instalador do K3s pinado (sha256 verificado)
+  get_url:
+    url: "{{ k3s_install_script_url }}"
+    dest: "{{ k3s_install_script_path }}"
+    checksum: "sha256:{{ k3s_install_script_sha256 }}"
+    owner: root
+    group: root
+    mode: "0700"
+  when:
+    - not k3s_agent_unit.stat.exists
+    - hostvars['master-node']['k3s_token'] is defined
+
 # Worker SEMPRE via IP privado do master (10.0.0.0/16 liberado no SG + iptables).
 # Usar IP público aqui causa timeout (SG só libera 6443 p/ MEU_IP_ADM).
+# Sem shell: `command` não interpreta metacaracteres; URL, token e versão vão por ambiente.
 - name: Instalar K3s Worker e ingressar no Cluster
-  shell: |
-    curl -sfL https://get.k3s.io | \
-      K3S_URL=https://{{ hostvars['master-node']['ansible_default_ipv4']['address'] }}:6443 \
-      K3S_TOKEN={{ hostvars['master-node']['k3s_token'] }} \
-      INSTALL_K3S_VERSION={{ k3s_version }} \
-      sh -s - agent \
-        --node-ip {{ ansible_default_ipv4.address }} \
-        --flannel-iface {{ ansible_default_ipv4.interface }}
-  no_log: true
-  args:
+  command:
+    cmd: >-
+      sh {{ k3s_install_script_path }} agent
+      --node-ip {{ ansible_default_ipv4.address }}
+      --flannel-iface {{ ansible_default_ipv4.interface }}
     creates: /etc/systemd/system/k3s-agent.service
+  environment:
+    K3S_URL: "https://{{ hostvars['master-node']['ansible_default_ipv4']['address'] }}:6443"
+    K3S_TOKEN: "{{ hostvars['master-node']['k3s_token'] }}"
+    INSTALL_K3S_VERSION: "{{ k3s_version }}"
+  no_log: true
   when: hostvars['master-node']['k3s_token'] is defined
