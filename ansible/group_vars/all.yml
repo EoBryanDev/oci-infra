@@ -11,5 +11,19 @@ argocd_version: "v2.14.21"
 argocd_manifest_url: "https://raw.githubusercontent.com/argoproj/argo-cd/{{ argocd_version }}/manifests/install.yaml"
 
 # Versão pinada do K3s (evita upgrade silencioso ao reinstalar/recriar nós).
+# Formato obrigatório (validado por assert nos roles): vX.Y.Z+k3sN
 # Upgrade de nó existente: ver docs/runbooks/k3s-upgrade.md
 k3s_version: "v1.37.2+k3s1"
+
+# Instalador do K3s pinado no COMMIT da tag de k3s_version e verificado por sha256
+# (nunca `curl get.k3s.io | sh`). Ao trocar k3s_version, atualize os DOIS valores
+# abaixo (passo a passo no runbook):
+#   commit: gh api "repos/k3s-io/k3s/git/ref/tags/<k3s_version>" -q .object.sha
+#   sha256: curl -sfL "https://raw.githubusercontent.com/k3s-io/k3s/<commit>/install.sh" | sha256sum
+k3s_install_script_commit: "f6973cb850e9b245585363d15bde80904ac862fd"  # tag v1.37.2+k3s1
+k3s_install_script_sha256: "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b"
+k3s_install_script_url: "https://raw.githubusercontent.com/k3s-io/k3s/{{ k3s_install_script_commit }}/install.sh"
+k3s_install_script_path: "/root/k3s-install.sh"
+
+# Permissão do kubeconfig gerado pelo K3s (/etc/rancher/k3s/k3s.yaml): só o root lê.
+k3s_kubeconfig_mode: "0600"
