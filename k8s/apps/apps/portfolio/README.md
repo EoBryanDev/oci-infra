@@ -33,9 +33,9 @@ Deploy GitOps do portfólio (`portfolio-eobryandev-2.0`).
 - Ordem de sync como esta hoje: web (Deployment) no wave 0, API no wave 4 (migrator nos waves 2/3). Numa sync fresca o web pode subir antes da API estar Ready; isso e' coberto pelo stale-on-error (conteudo em cache segue sendo servido). Waves inalterados de proposito.
 - Mudar so `flags.yaml` (ConfigMap) nao reinicia o pod: `envFrom` e' lido no start; reinicie com `kubectl rollout restart`.
 
-### NetworkPolicy do web: NAO ativa
+### NetworkPolicy restritiva do web: NAO ativa
 
-O web nao tem NetworkPolicy ativa (egress livre, por isso o caminho acima funciona). O rascunho `portfolio-web-restrict` em `../portfolio-api/optional/web-and-migrator-netpol.yaml` nao e' referenciado por nenhum kustomization e **nao deve ser habilitado como esta**. Antes de qualquer uso, precisa de:
+A unica politica ativa do web e' `portfolio-web-deny-metadata` (abaixo): egress livre exceto o metadata da OCI, por isso o caminho acima funciona. Se o rascunho restritivo for habilitado, ele deve SUBSTITUIR essa politica (NetworkPolicies se somam). O rascunho `portfolio-web-restrict` em `../portfolio-api/optional/web-and-migrator-netpol.yaml` nao e' referenciado por nenhum kustomization e **nao deve ser habilitado como esta**. Antes de qualquer uso, precisa de:
 
 - egress TCP 443 para a internet (excluindo ranges privados): `/_next/image` busca as imagens no Object Storage; sem isso as imagens quebram;
 - origens verificadas de Traefik e kubelet (ingress na 3000 e sondas); a origem do Traefik no rascunho esta marcada como NAO verificada e pode derrubar o site;
