@@ -5,7 +5,13 @@
 # Job em 3 (roda depois do pg-main existir, evita deadlock no bootstrap), Deployment da API em 4 (so aplica se o Job concluir).
 # Os Applications de infra sem anotacao (wave 0) nao sao bloqueados por um Job falho (verificado no cluster).
 # Force+Replace: spec.template de Job e' imutavel e o digest muda a cada bump; o Argo apaga e recria o Job.
+# Observado no cluster (EOB-336, 2026-12-03): o Argo tambem recria o Job em QUALQUER sync do root-app com diff
+# (commit 4f0e3da so mexeu no web e o Job foi recriado), nao so no bump. Nao e o "mesmo UID" do aceite do design;
+# hoje inofensivo, porque e:
 # Seguro re-executar (seed idempotente, advisory lock, lock de migracao do Kysely).
+# Rede (verificado 2026-12-03): egress OTLP 4317 liberado abaixo (coletor `app.kubernetes.io/name=opentelemetry-collector`
+# no ns monitoring, Service otel-collector-opentelemetry-collector:4317). O ns databases NAO tem NetworkPolicy
+# (SR-NET-5 nao implementado), entao o ingress do pg-main admite `app: portfolio-api-migrate` por padrao.
 # SEM ttlSecondsAfterFinished (o self-heal recriaria o Job apagado e o estado "failed" sumiria).
 # Segredo `portfolio-api-migrator` (DATABASE_URL, credencial OWNER) e' criado pelo dono (passo O2), fora do Git.
 apiVersion: v1

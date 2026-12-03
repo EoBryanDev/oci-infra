@@ -2,6 +2,10 @@
 
 Alertas `PortfolioMigratorFailed` (Job falhou, sem tentativa concluida) e `PortfolioMigratorStuck` (Job ativo ha mais de 10 min) para o Job `portfolio-api-migrate` (ns `apps`).
 
+Notificacao: `severity: critical`, sem rota propria; cai na rota default do Alertmanager, receiver `telegram`
+(`kube-prometheus.yaml`). Verificado em 2026-12-03: regra carregada (`health: ok`), Prometheus com 1 Alertmanager
+ativo e config viva com `route.receiver: telegram` (as subrotas so desviam InfoInhibitor, AlwaysFree* e Watchdog).
+
 ## Por que o sync fica bloqueado
 O Job esta no sync-wave `3` (pg-main e wave 1, Jobs provision wave 2, Applications de infra sem anotacao = wave 0); o Deployment da API esta no wave `4`. Job `Failed` = Argo `Degraded` = o sync do `root-app` para antes de aplicar recursos de wave `>= 4`. Os Applications de wave 0/1 e os provision (wave 2) ja foram aplicados e nao sao afetados. Os pods antigos da API continuam servindo (`maxUnavailable: 0`).
 

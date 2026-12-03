@@ -28,3 +28,25 @@ nenhum usuario de servico, chave, PAR ou CORS (a policy de backup e escopada a `
 7. Revisao periodica: o dono lista o bucket com a propria credencial e sinaliza qualquer chave
    fora de um prefixo de projeto conhecido. Defacement: restaurar a versao anterior do objeto
    (janela de 30 dias).
+
+### Upload acidental: remover TODAS as versoes (SR-BKT-6, EOB-336)
+
+Com versionamento, `oci os object delete` sem `--version-id` so cria um delete marker: as versoes
+anteriores continuam no bucket por ate 30 dias (lifecycle) e acessiveis por `versionId`. Para algo que
+nao devia ser publico, apagar cada versao (inclusive o delete marker) na hora, com a credencial do dono:
+
+```bash
+KEY='portfolio-eobryandev-2.0/<kind>/<arquivo>'   # chave exata do objeto
+oci os object list-object-versions --bucket-name eobryandev --prefix "$KEY" --all \
+  --query "data[?name=='$KEY'].{v:\"version-id\",m:\"is-delete-marker\",t:\"time-modified\"}" --output table
+for V in $(oci os object list-object-versions --bucket-name eobryandev --prefix "$KEY" --all \
+    --query "join(' ', data[?name=='$KEY'].\"version-id\")" --raw-output); do
+  oci os object delete --bucket-name eobryandev --object-name "$KEY" --version-id "$V" --force
+done
+```
+
+Verificar: a listagem acima volta vazia e a URL publica
+(`https://objectstorage.us-phoenix-1.oraclecloud.com/n/<namespace>/b/eobryandev/o/<KEY>`) responde 404.
+Se o objeto chegou a ser servido pelo site (`/_next/image`), tambem purgar a URL no cache do Cloudflare
+e reiniciar o `portfolio-web` (cache do otimizador em `emptyDir`). Nao depender do lifecycle de 30 dias.
+Se for dado pessoal ou credencial, tratar como incidente (rotacionar o que vazou) e abrir TASK.
