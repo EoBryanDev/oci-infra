@@ -31,9 +31,43 @@
     - not k3s_agent_unit.stat.exists
     - hostvars['master-node']['k3s_token'] is defined
 
+# Token e URL do master NUNCA vão por `environment:` (o Ansible os colocaria na linha de
+# comando do sudo: auth.log/journal, /proc/<pid>/cmdline e -vvv). Em nó novo, vão para
+# /etc/rancher/k3s/config.yaml (root, 0600), que o k3s agent lê por padrão. O arquivo é
+# transferido como payload do módulo copy (não argv) e no_log/diff:false evitam logs.
+# Nó já instalado (k3s-agent.service existe): nada muda.
+- name: Criar diretório de config do K3s (só root)
+  file:
+    path: /etc/rancher/k3s
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when:
+    - not k3s_agent_unit.stat.exists
+    - hostvars['master-node']['k3s_token'] is defined
+
 # Worker SEMPRE via IP privado do master (10.0.0.0/16 liberado no SG + iptables).
 # Usar IP público aqui causa timeout (SG só libera 6443 p/ MEU_IP_ADM).
-# Sem shell: `command` não interpreta metacaracteres; URL, token e versão vão por ambiente.
+# to_json gera strings YAML válidas (escapa qualquer caractere do token).
+- name: Gravar server e token do K3s agent em config.yaml (0600)
+  copy:
+    dest: /etc/rancher/k3s/config.yaml
+    content: |
+      server: {{ ('https://' ~ hostvars['master-node']['ansible_default_ipv4']['address'] ~ ':6443') | to_json }}
+      token: {{ hostvars['master-node']['k3s_token'] | to_json }}
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+  when:
+    - not k3s_agent_unit.stat.exists
+    - hostvars['master-node']['k3s_token'] is defined
+
+# Sem shell: `command` não interpreta metacaracteres. Só a versão (não secreta) vai por
+# ambiente; com o subcomando `agent` explícito o instalador não exige K3S_URL/K3S_TOKEN e
+# cria o k3s-agent.service, que lê server/token do config.yaml acima.
 - name: Instalar K3s Worker e ingressar no Cluster
   command:
     cmd: >-
@@ -42,8 +76,5 @@
       --flannel-iface {{ ansible_default_ipv4.interface }}
     creates: /etc/systemd/system/k3s-agent.service
   environment:
-    K3S_URL: "https://{{ hostvars['master-node']['ansible_default_ipv4']['address'] }}:6443"
-    K3S_TOKEN: "{{ hostvars['master-node']['k3s_token'] }}"
     INSTALL_K3S_VERSION: "{{ k3s_version }}"
-  no_log: true
   when: hostvars['master-node']['k3s_token'] is defined
