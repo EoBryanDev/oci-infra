@@ -1,0 +1,177 @@
+name: K3s Master Upgrade
+
+# Upgrade do k3s do master pelo pipeline (sem Terraform).
+# 1) dry-run SEMPRE roda primeiro (check + diff + comparacao das flags);
+# 2) apply so roda com mode=apply e SOMENTE depois da aprovacao do environment `infra`
+#    (configurar "Required reviewers" em Settings > Environments > infra).
+# Runbook (rollback e fallback manual): docs/runbooks/k3s-upgrade.md
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "dry-run = so verifica; apply = faz o upgrade (pede aprovacao do environment infra)"
+        required: true
+        default: "dry-run"
+        type: choice
+        options:
+          - dry-run
+          - apply
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k3s-upgrade
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  ANSIBLE_HOST_KEY_CHECKING: "False"
+  ANSIBLE_NOCOLOR: "1"
+  ANSIBLE_FORCE_COLOR: "0"
+
+jobs:
+  dry-run:
+    name: Dry-run (check + diff + flags)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Preparar chave SSH e inventário
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          K3S_MASTER_HOST: ${{ vars.K3S_MASTER_HOST }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/oracle_k3s
+          chmod 600 ~/.ssh/oracle_k3s
+          if [[ ! "$K3S_MASTER_HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::Defina a variavel de repositorio K3S_MASTER_HOST (IP publico ou DNS do master)."
+            exit 1
+          fi
+          mkdir -p ansible/inventory
+          {
+            echo "[k3s_master]"
+            echo "master-node ansible_host=${K3S_MASTER_HOST}"
+            echo
+            echo "[k3s_worker]"
+            echo
+            echo "[all:vars]"
+            echo "ansible_user=ubuntu"
+            echo "ansible_ssh_private_key_file=${HOME}/.ssh/oracle_k3s"
+          } > ansible/inventory/hosts.ini
+
+      - name: Versão e unit atuais no master
+        working-directory: ./ansible
+        run: |
+          ansible k3s_master -b -m command -a "k3s --version"
+          ansible k3s_master -b -m command -a "systemctl cat k3s" | tee "$RUNNER_TEMP/unit.txt"
+
+      - name: Ansible check + diff (tag k3s_upgrade, só o master)
+        working-directory: ./ansible
+        run: |
+          ansible-playbook site.yml --tags k3s_upgrade --limit k3s_master --check --diff \
+            | tee "$RUNNER_TEMP/playbook.log"
+
+      - name: Comparar flags calculadas x ExecStart vivo (falha em qualquer diferença)
+        run: |
+          python3 .github/scripts/k3s-compare-flags.py \
+            "$RUNNER_TEMP/playbook.log" "$RUNNER_TEMP/unit.txt" "$GITHUB_STEP_SUMMARY"
+
+      - name: Limpar chave SSH
+        if: always()
+        run: rm -f ~/.ssh/oracle_k3s
+
+  apply:
+    name: Apply (backup, upgrade, verificação)
+    needs: dry-run
+    if: ${{ inputs.mode == 'apply' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: infra
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Preparar chave SSH e inventário
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          K3S_MASTER_HOST: ${{ vars.K3S_MASTER_HOST }}
+        run: |
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/oracle_k3s
+          chmod 600 ~/.ssh/oracle_k3s
+          if [[ ! "$K3S_MASTER_HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::Defina a variavel de repositorio K3S_MASTER_HOST (IP publico ou DNS do master)."
+            exit 1
+          fi
+          mkdir -p ansible/inventory
+          {
+            echo "[k3s_master]"
+            echo "master-node ansible_host=${K3S_MASTER_HOST}"
+            echo
+            echo "[k3s_worker]"
+            echo
+            echo "[all:vars]"
+            echo "ansible_user=ubuntu"
+            echo "ansible_ssh_private_key_file=${HOME}/.ssh/oracle_k3s"
+          } > ansible/inventory/hosts.ini
+
+      - name: Backup no master (k3s parado, tar 0600 no host, sem artifact)
+        working-directory: ./ansible
+        env:
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          ansible k3s_master -b -m script \
+            -a "$GITHUB_WORKSPACE/.github/scripts/k3s-backup.sh $RUN_ID"
+
+      - name: Upgrade do k3s (tag k3s_upgrade, só o master)
+        working-directory: ./ansible
+        run: |
+          ansible-playbook site.yml --tags k3s_upgrade --limit k3s_master
+
+      - name: Verificar (nó Ready + Argo Synced/Healthy, até 10 min)
+        working-directory: ./ansible
+        run: |
+          expected="$(sed -n 's/^k3s_version:[[:space:]]*"\{0,1\}\([^"]*\)"\{0,1\}[[:space:]]*$/\1/p' group_vars/all.yml)"
+          if [ -z "$expected" ]; then
+            echo "::error::k3s_version nao encontrada em group_vars/all.yml"
+            exit 1
+          fi
+          echo "Versao esperada: $expected"
+          deadline=$(( $(date +%s) + 600 ))
+          while true; do
+            if ansible k3s_master -b -m script \
+                -a "$GITHUB_WORKSPACE/.github/scripts/k3s-verify.sh $expected"; then
+              echo "Cluster saudavel apos o upgrade."
+              exit 0
+            fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              break
+            fi
+            echo "Ainda nao saudavel; nova tentativa em 15s..."
+            sleep 15
+          done
+          echo "::error::No nao Ready / Argo fora de Synced+Healthy apos 10 min. ROLLBACK: docs/runbooks/k3s-upgrade.md (secao Rollback; backup em /var/backups/k3s-${GITHUB_RUN_ID}.tgz no master)."
+          {
+            echo "### Verificacao falhou"
+            echo "Siga a secao **Rollback** de \`docs/runbooks/k3s-upgrade.md\`."
+            echo "Backup no master: \`/var/backups/k3s-${GITHUB_RUN_ID}.tgz\` (0600, root)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Limpar chave SSH
+        if: always()
+        run: rm -f ~/.ssh/oracle_k3s
